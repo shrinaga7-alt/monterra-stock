@@ -77,6 +77,26 @@ LOWS = {
     'LPG Gas (commercial cylinder)': 1, 'Fly Traps': 1, 'Batteries (AA/AAA)': 2,
 }
 
+# "Full" level = what to order back up to; step = order in multiples of. Default full = 2 x low.
+PAR = {'All Purpose Flour': 40, 'Eggs (Brown)': 90, 'Milk': 12, '200 ml Clear PET Dome Dessert Box (with lid)': 300,
+       '250 cc Plastic Container': 300, '375 cc Plastic Container': 300, 'LPG Gas (commercial cylinder)': 2}
+STEP = {'All Purpose Flour': 20, 'Eggs (Brown)': 30, '200 ml Clear PET Dome Dessert Box (with lid)': 100,
+        '400 ml Clear Square Plastic Container D-62 (with lid)': 100, 'Triangle Cake Slice Container (Dome Lid)': 100,
+        '250 ml Disposable Rectangle Container (Shagun-402)': 50, '250 cc Plastic Container': 100, '375 cc Plastic Container': 100}
+
+
+def supplier_for(it):
+    """First guess at where each item is bought; change it in the app."""
+    if it['note'].startswith('Foodcom'):
+        return 'Foodcom'
+    if it['brand'] == 'TWF':
+        return 'TWF'
+    if it['grp'] == 'Packaging':
+        return it['brand'] if it['brand'] in ('Green Packaging', 'Bakeyy') else 'Green Packaging'
+    if it['name'].startswith('LPG'):
+        return 'Gas agency'
+    return 'Blinkit'
+
 
 def slug(s):
     return re.sub(r'[^a-z0-9]+', '-', s.lower()).strip('-')
@@ -203,19 +223,27 @@ assert not unknown, unknown
 for it in out:
     if it['low'] is not None and float(it['low']).is_integer():
         it['low'] = int(it['low'])
+    it['supplier'] = supplier_for(it)
+    it['par'] = PAR.get(it['name'], max(it['low'] * 2, it['low'] + 1) if it['low'] is not None else None)
+    it['step'] = STEP.get(it['name'])
 (OUT / 'seed.json').write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding='utf-8')
 
 
 def q(v):
-    return 'null' if v is None or v == '' and False else "'" + str(v).replace("'", "''") + "'"
+    return 'null' if v is None else "'" + str(v).replace("'", "''") + "'"
+
+
+def n(v):
+    return 'null' if v is None else repr(v)
 
 
 rows = ',\n'.join(f"  ({q(i['id'])}, {q(i['name'])}, {q(i['grp'])}, {q(i['sec'])}, {q(i['brand'])}, {q(i['unit'])}, "
-                  f"{q(i['pack'])}, {'null' if i['low'] is None else i['low']}, {q(i['note'])}, {i['sort']})" for i in out)
+                  f"{q(i['pack'])}, {n(i['low'])}, {q(i['note'])}, {q(i['supplier'])}, {n(i['par'])}, {n(i['step'])}, {i['sort']})"
+                  for i in out)
 (OUT / 'supabase').mkdir(exist_ok=True)
 (OUT / 'supabase/seed.sql').write_text(
     '-- Monterra stock: starting list. Paste into Supabase > SQL editor after schema.sql. Safe to run twice.\n'
-    'insert into public.items (id, name, grp, sec, brand, unit, pack, low, note, sort) values\n'
+    'insert into public.items (id, name, grp, sec, brand, unit, pack, low, note, supplier, par, step, sort) values\n'
     + rows + '\non conflict (id) do nothing;\n', encoding='utf-8')
 
 sys.stdout.reconfigure(encoding='utf-8')

@@ -17,7 +17,10 @@
     return {
       demo: false,
       list: (pin) => rpc('stock_list', { pin }),
-      count: (pin, id, qty, at) => rpc('stock_count', { pin, item_id: id, amount: qty, at }),
+      count: (pin, id, qty, at, by) => rpc('stock_count', { pin, item_id: id, amount: qty, at, by: by || '' }),
+      order: (pin, orders, by) => rpc('stock_order', { pin, orders, by: by || '' }),
+      unorder: (pin, id) => rpc('stock_unorder', { pin, item_id: id }),
+      receive: (pin, id, qty, by, useBy) => rpc('stock_receive', { pin, item_id: id, amount: qty, by: by || '', use_by: useBy || null }),
       save: (pin, item) => rpc('stock_save', { pin, item }),
       remove: (pin, id) => rpc('stock_delete', { pin, item_id: id }),
     };
@@ -49,17 +52,34 @@
     return {
       demo: true,
       list: wrap(() => ({ items: db.filter((i) => !i.deleted).map(({ deleted, ...i }) => i) })),
-      count: wrap((id, qty, at) => {
+      count: wrap((id, qty, at, by) => {
         if (qty == null || qty < 0) return { error: 'bad' };
         const i = db.find((x) => x.id === id && !x.deleted);
-        if (i && (!i.counted_at || i.counted_at <= at)) Object.assign(i, { qty, counted_at: at });
+        if (i && (!i.counted_at || i.counted_at <= at)) {
+          Object.assign(i, { qty, counted_at: at, counted_by: by || '' });
+          if (i.low != null && qty > i.low) Object.assign(i, { ordered_at: null, ordered_qty: null });
+        }
+        return { ok: true };
+      }),
+      order: wrap((orders, by) => {
+        for (const o of orders) { const i = db.find((x) => x.id === o.id && !x.deleted); if (i) Object.assign(i, { ordered_at: new Date().toISOString(), ordered_qty: o.qty, ordered_by: by || '' }); }
+        return { ok: true };
+      }),
+      unorder: wrap((id) => { const i = db.find((x) => x.id === id); if (i) Object.assign(i, { ordered_at: null, ordered_qty: null, ordered_by: '' }); return { ok: true }; }),
+      receive: wrap((id, qty, by, useBy) => {
+        if (!(qty > 0)) return { error: 'bad' };
+        const i = db.find((x) => x.id === id && !x.deleted);
+        if (i) Object.assign(i, { qty: (i.qty || 0) + qty, counted_at: new Date().toISOString(), counted_by: by || '',
+          ordered_at: null, ordered_qty: null, ordered_by: '', expires: useBy || i.expires || null });
         return { ok: true };
       }),
       save: wrap((item) => {
         if (!item.name || !item.name.trim()) return { error: 'bad' };
         const i = db.find((x) => x.id === item.id);
         const fields = { name: item.name.trim(), grp: item.grp, sec: item.sec || '', brand: item.brand || '', unit: item.unit,
-          pack: item.pack || '', low: item.low === '' || item.low == null ? null : Number(item.low), note: item.note || '', deleted: false };
+          pack: item.pack || '', low: item.low === '' || item.low == null ? null : Number(item.low), note: item.note || '',
+          supplier: item.supplier || '', par: item.par === '' || item.par == null ? null : Number(item.par),
+          step: item.step === '' || item.step == null ? null : Number(item.step), expires: item.expires || null, deleted: false };
         if (i) Object.assign(i, fields);
         else db.push(Object.assign({ id: item.id, sort: db.reduce((m, x) => Math.max(m, x.sort || 0), 0) + 1,
           qty: item.qty === '' || item.qty == null ? null : Number(item.qty), counted_at: item.qty === '' || item.qty == null ? null : new Date().toISOString() }, fields));

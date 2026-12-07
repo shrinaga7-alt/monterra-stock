@@ -74,9 +74,54 @@
     return Number(t);
   }
 
+  // ---------- orders ----------
+  // How much to order: back up to the full level (par), in whole steps (e.g. 20 kg sacks, 100 tubs).
+  function orderQty(i) {
+    const step = i.step > 0 ? i.step : 1, have = i.qty || 0;
+    const need = i.par != null && i.par > have ? i.par - have : step;
+    return Math.max(step, Math.ceil(need / step - 1e-9) * step);
+  }
+
+  // Low items that are not ordered yet, grouped by supplier (A–Z, "Other" last); plus those waiting for delivery.
+  function orderList(list) {
+    const low = lowItems(list), by = new Map();
+    for (const i of low.filter((x) => !x.ordered_at)) {
+      const s = (i.supplier || '').trim() || 'Other';
+      if (!by.has(s)) by.set(s, []);
+      by.get(s).push({ item: i, qty: orderQty(i) });
+    }
+    const suppliers = [...by].map(([supplier, items]) => ({ supplier, items }))
+      .sort((a, b) => (a.supplier === 'Other') - (b.supplier === 'Other') || a.supplier.localeCompare(b.supplier));
+    return { suppliers, ordered: ordered(list).filter((i) => i.ordered_at) };
+  }
+
+  function orderText(s, date) {
+    const d = date || new Date();
+    return [`Monterra order – ${d.getDate()} ${MONTHS[d.getMonth()]}`, `*${s.supplier}*`,
+      ...s.items.map(({ item: i, qty }) => `• ${i.name}${i.brand ? ` (${i.brand})` : ''} — ${amount(i, qty)}${i.pack ? ` (${i.pack})` : ''}`)].join('\n');
+  }
+
+  // ---------- use-by dates ----------
+  const dayStart = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+  const daysLeft = (iso, now) => Math.round((dayStart(iso + 'T00:00:00') - dayStart(now || new Date())) / 86400000);
+  const useFirst = (list, now) => live(list).filter((i) => i.expires && i.qty !== 0 && daysLeft(i.expires, now) <= 3)
+    .sort((a, b) => a.expires.localeCompare(b.expires));
+  function expiryLabel(iso, now) {
+    const n = daysLeft(iso, now), d = new Date(iso + 'T00:00:00');
+    return n < 0 ? 'Expired' : n === 0 ? 'Use today' : n === 1 ? 'Use by tomorrow' : `Use by ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  }
+
+  // ---------- weekly stocktake ----------
+  function stocktakeDue(list, now) {
+    const items = live(list);
+    if (!items.length) return false;
+    const week = (now || new Date()).getTime() - 7 * 86400000;
+    return items.filter((i) => i.counted_at && new Date(i.counted_at).getTime() >= week).length * 2 < items.length;
+  }
+
   const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-  const api = { UNITS, GROUPS, fmtQty, isLow, lowItems, shoppingText, groups, sections, applyOutbox, parseQty, slug, amount, ordered };
+  const api = { UNITS, GROUPS, fmtQty, isLow, lowItems, shoppingText, groups, sections, applyOutbox, parseQty, slug, amount, ordered, orderQty, orderList, orderText, useFirst, expiryLabel, daysLeft, stocktakeDue };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SL = api;
 })(this);

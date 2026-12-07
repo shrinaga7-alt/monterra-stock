@@ -15,6 +15,9 @@
     plus: '<path d="M12 5v14M5 12h14"/>',
     send: '<path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>',
     copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 012-2h10"/>',
+    cart: '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.5 12h12l2-8H6.2"/>',
+    cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    truck: '<path d="M2 6h11v10H2zM13 10h5l3 3v3h-8zM6 19a2 2 0 100-4 2 2 0 000 4zM17 19a2 2 0 100-4 2 2 0 000 4z"/>',
     wifi: '<path d="M2 2l20 20M8.5 16.5a5 5 0 017 0M5 12.5a10 10 0 015.2-2.8M19 12.5a10 10 0 00-2.6-1.9M12 20h.01"/>',
   };
   const icon = (n, c) => `<svg class="${c || 'ico'}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
@@ -22,6 +25,7 @@
   let pin = LS.get('ms-pin', null);
   let items = LS.get('ms-cache', []);
   let outbox = LS.get('ms-outbox', []);
+  let name = LS.get('ms-name', '');
   const ui = { tab: 'stock', search: '', grp: LS.get('ms-grp', 'All'), sec: '', sheet: null, offline: false, lockMsg: '', syncedAt: LS.get('ms-synced', null) };
 
   const view = () => SL.applyOutbox(items, outbox);
@@ -41,7 +45,7 @@
     flushing = (async () => {
       while (outbox.length && pin) {
         const o = outbox[0];
-        const r = await API.count(pin, o.id, o.qty, o.at);
+        const r = await API.count(pin, o.id, o.qty, o.at, o.by);
         if (r.error === 'offline' || r.error === 'server' || r.error === 'pin' || r.error === 'locked') { if (r.error !== 'pin') ui.offline = r.error !== 'locked'; break; }
         outbox.shift(); LS.set('ms-outbox', outbox);
       }
@@ -54,7 +58,8 @@
     await flush();
     const r = await API.list(pin);
     if (r.items) {
-      items = r.items.map((i) => Object.assign({}, i, { qty: i.qty == null ? null : Number(i.qty), low: i.low == null ? null : Number(i.low) }));
+      const n = (v) => (v == null ? null : Number(v));
+      items = r.items.map((i) => Object.assign({}, i, { qty: n(i.qty), low: n(i.low), par: n(i.par), step: n(i.step), ordered_qty: n(i.ordered_qty) }));
       ui.offline = false; ui.syncedAt = new Date().toISOString();
       LS.set('ms-cache', items); LS.set('ms-synced', ui.syncedAt);
     } else if (r.error === 'pin') return lockOut('The kitchen PIN was changed. Enter the new PIN.');
@@ -74,6 +79,7 @@
   function render() {
     document.body.classList.toggle('locked', !pin);
     if (!pin) { $('#app').innerHTML = lockHtml(); setTimeout(() => $('#pin') && $('#pin').focus(), 50); return; }
+    if (!name) { $('#app').innerHTML = nameHtml(); setTimeout(() => $('#name') && $('#name').focus(), 50); return; }
     renderMain();
   }
 
@@ -88,14 +94,25 @@
     </form>`;
   }
 
+  function nameHtml() {
+    return `<form class="lock" data-form="name">
+      <div class="eyebrow">Monterra</div>
+      <div class="title">Your name</div>
+      <p class="muted">So everyone can see who counted, ordered or received stock. Asked once on this phone.</p>
+      <input id="name" type="text" autocomplete="given-name" maxlength="30" aria-label="Your name" style="letter-spacing:0;font-size:24px">
+      <div class="err" id="name-err" role="alert"></div>
+      <button class="btn" type="submit">Continue</button>
+    </form>`;
+  }
+
   function renderMain() {
-    if (!pin) return;
+    if (!pin || !name) return;
     const q = document.activeElement && document.activeElement.id === 'q' ? document.activeElement.selectionStart : null;
-    const low = SL.lowItems(view()).length;
-    $('#app').innerHTML = `<div class="wrap">${ui.tab === 'low' ? lowHtml() : stockHtml()}</div>
+    const o = SL.orderList(view()), todo = o.suppliers.reduce((n, x) => n + x.items.length, 0) + SL.useFirst(view()).length;
+    $('#app').innerHTML = `<div class="wrap">${ui.tab === 'order' ? orderHtml() : stockHtml()}</div>
       <nav class="tabs">
         <button data-action="tab" data-tab="stock" class="${ui.tab === 'stock' ? 'on' : ''}">${icon('box')}Stock</button>
-        <button data-action="tab" data-tab="low" class="${ui.tab === 'low' ? 'on' : ''}">${icon('alert')}Low${low ? `<span class="badge">${low}</span>` : ''}</button>
+        <button data-action="tab" data-tab="order" class="${ui.tab === 'order' ? 'on' : ''}">${icon('cart')}Order${todo ? `<span class="badge">${todo}</span>` : ''}</button>
       </nav>`;
     if (q != null && $('#q')) { $('#q').focus(); $('#q').setSelectionRange(q, q); }
   }
@@ -114,7 +131,8 @@
     return `<button class="cell${low ? ' low' : ''}" data-action="open" data-id="${esc(i.id)}">
       <div class="main"><div class="t1">${esc(i.name)}</div>${sub ? `<div class="t2">${esc(sub)}</div>` : ''}</div>
       <div class="q">${i.qty == null ? '<div class="n none">Not counted</div>' : `<div class="n">${esc(SL.amount(i, i.qty))}</div>`}
-        ${low ? '<span class="tag">Low</span>' : i.pending ? '<span class="tag soft">Waiting</span>' : ''}</div>
+        ${i.ordered_at ? '<span class="tag soft">Ordered</span>' : low ? '<span class="tag">Low</span>' : i.pending ? '<span class="tag soft">Waiting</span>' : ''}
+        ${i.expires && SL.daysLeft(i.expires) <= 3 ? `<span class="tag">${esc(SL.expiryLabel(i.expires))}</span>` : ''}</div>
     </button>`;
   }
 
@@ -157,31 +175,52 @@
     return `<div class="eyebrow">Monterra</div>
       <div class="head"><div class="title">Stock</div><button class="pill" data-action="add" style="margin-bottom:16px">${icon('plus', 'ico-s')} Add item</button></div>
       ${banners()}
+      ${SL.stocktakeDue(view()) ? `<div class="banner" style="margin-bottom:12px;justify-content:space-between"><span><b>Weekly stocktake is due.</b> Tap Count all on each category.</span></div>` : ''}
       <div class="stickybar">
         <label class="search">${icon('search', 'ico-s')}<input id="q" type="search" placeholder="Search items" value="${esc(ui.search)}" autocomplete="off" aria-label="Search items"></label>
         <div id="cats">${catsHtml()}</div>
       </div>
       <div id="list">${listHtml()}</div>
-      <div style="display:flex;justify-content:center;gap:8px;margin-top:28px">
-        <button class="btn text small" data-action="refresh">Refresh</button>
-        <button class="btn text small" data-action="lock">Lock this phone</button>
+      <div style="display:grid;justify-items:center;gap:4px;margin-top:28px">
+        <a class="btn secondary" href="stocktake.ics" style="text-decoration:none">${icon('cal')} Add Monday stocktake reminder to my calendar</a>
+        <p class="muted small" style="margin-top:10px">On this phone: <b>${esc(name)}</b></p>
+        <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:4px">
+          <button class="btn text small" data-action="change-name">Change name</button>
+          <button class="btn text small" data-action="refresh">Refresh</button>
+          <button class="btn text small" data-action="lock">Lock this phone</button>
+        </div>
       </div>`;
   }
 
-  function lowHtml() {
-    const v = view(), low = SL.lowItems(v);
-    const noLevel = v.filter((i) => i.low == null).length, notCounted = v.filter((i) => i.qty == null && i.low != null).length;
-    const notes = [noLevel && `${noLevel} item${noLevel === 1 ? ' has' : 's have'} no low level, so ${noLevel === 1 ? 'it is' : 'they are'} never flagged. Tap an item to set one.`,
-      notCounted && `${notCounted} item${notCounted === 1 ? ' has' : 's have'} a low level but no count yet.`].filter(Boolean);
-    return `<div class="eyebrow">Monterra</div><div class="title">Running low</div>${banners()}
-      ${low.length ? `${SL.GROUPS.filter((g) => low.some((i) => i.grp === g)).map((g) => `<div class="sec-h">${g}</div><div class="group">${low.filter((i) => i.grp === g).map(cell).join('')}</div>`).join('')}
-        <div style="display:grid;gap:10px;margin-top:16px">
-          <button class="btn" data-action="whatsapp">${icon('send')} Send on WhatsApp</button>
-          <button class="btn secondary" data-action="copy">${icon('copy')} Copy list</button>
-        </div>
-        <div class="sec-h" style="margin-top:22px">Message preview</div><pre class="share">${esc(SL.shoppingText(v))}</pre>`
-        : `<div class="empty">Nothing is running low.</div>`}
-      ${notes.map((n) => `<p class="muted small" style="margin-top:14px">${esc(n)}</p>`).join('')}`;
+  function orderHtml() {
+    const v = view(), o = SL.orderList(v), use = SL.useFirst(v);
+    const notCounted = v.filter((i) => i.qty == null).length;
+    const row = (i, right, sub) => `<div class="cell">
+      <button class="main" data-action="open" data-id="${esc(i.id)}" style="text-align:left"><div class="t1">${esc(i.name)}</div><div class="t2">${esc(sub)}</div></button>
+      ${right}</div>`;
+    let html = `<div class="eyebrow">Monterra</div><div class="title">Order</div>${banners()}`;
+    if (use.length) {
+      html += `<div class="sec-h">Use first</div><div class="group">${use.map((i) => row(i, `<span class="tag">${esc(SL.expiryLabel(i.expires))}</span>`,
+        i.qty == null ? 'Not counted' : `${SL.amount(i, i.qty)} on the shelf`)).join('')}</div>`;
+    }
+    if (o.suppliers.length) {
+      for (const sp of o.suppliers) {
+        html += `<div class="grp-h"><h2>${esc(sp.supplier)}</h2><span class="muted small">${sp.items.length} item${sp.items.length === 1 ? '' : 's'}</span></div>
+          <div class="group">${sp.items.map(({ item: i, qty }) => row(i, `<div class="q"><div class="n">${esc(SL.amount(i, qty))}</div></div>`,
+            `${SL.amount(i, i.qty)} left · low at ${SL.amount(i, i.low)}`)).join('')}</div>
+          <div class="row2" style="margin-top:10px">
+            <button class="btn" data-action="send-supplier" data-v="${esc(sp.supplier)}">${icon('send')} WhatsApp</button>
+            <button class="btn secondary" data-action="mark-ordered" data-v="${esc(sp.supplier)}">Mark ordered</button>
+          </div>`;
+      }
+      html += `<button class="btn text small" data-action="copy" style="margin:14px auto 0;display:flex">${icon('copy', 'ico-s')} Copy every order</button>`;
+    } else if (!use.length) html += `<div class="empty">Nothing to order.${notCounted ? ` ${notCounted} items are not counted yet.` : ''}</div>`;
+    if (o.ordered.length) {
+      html += `<div class="sec-h" style="margin-top:26px">Ordered, waiting for delivery</div><div class="group">${o.ordered.map((i) => row(i,
+        `<button class="pill" data-action="receive" data-id="${esc(i.id)}">${icon('truck', 'ico-s')} Received</button>`,
+        `${i.ordered_qty != null ? SL.amount(i, i.ordered_qty) : ''} from ${i.supplier || 'Other'} · ${i.ordered_by ? i.ordered_by + ', ' : ''}${when(i.ordered_at)}`)).join('')}</div>`;
+    }
+    return html;
   }
 
   // ---------- sheets ----------
@@ -214,8 +253,16 @@
         <div class="muted">${esc([i.brand, i.pack && `${i.pack} ${i.unit}`, i.sec].filter(Boolean).join(' · '))}</div>
         ${i.note ? `<p class="small" style="margin-top:6px">${esc(i.note)}</p>` : ''}
         ${counter(i, i.qty)}
-        <p class="muted small">${i.qty == null ? 'Not counted yet.' : `Last count ${esc(SL.fmtQty(i))}${i.counted_at ? `, ${when(i.counted_at)}` : ''}${i.pending ? ' · waiting to send' : ''}.`}
-          ${i.low == null ? 'No low level set.' : `Low at ${esc(SL.amount(i, i.low))}.`} ${SL.isLow(i) ? '<span class="tag">Low</span>' : ''}</p>
+        <p class="muted small">${i.qty == null ? 'Not counted yet.' : `Last count ${esc(SL.fmtQty(i))}${i.counted_by ? ` by ${esc(i.counted_by)}` : ''}${i.counted_at ? `, ${when(i.counted_at)}` : ''}${i.pending ? ' · waiting to send' : ''}.`}
+          ${i.low == null ? 'No low level set.' : `Low at ${esc(SL.amount(i, i.low))}${i.par != null ? `, full at ${esc(SL.amount(i, i.par))}` : ''}.`} ${SL.isLow(i) ? '<span class="tag">Low</span>' : ''}</p>
+        <div class="group" style="margin-top:16px">
+          <div class="cell"><div class="main"><div class="t2">Bought from</div><div class="t1">${esc(i.supplier || 'Not set')}</div></div></div>
+          ${i.expires ? `<div class="cell"><div class="main"><div class="t2">Use by</div><div class="t1">${esc(SL.expiryLabel(i.expires))}</div></div></div>` : ''}
+          ${i.ordered_at ? `<div class="cell"><div class="main"><div class="t2">Ordered${i.ordered_by ? ` by ${esc(i.ordered_by)}` : ''}, ${when(i.ordered_at)}</div>
+              <div class="t1">${i.ordered_qty != null ? esc(SL.amount(i, i.ordered_qty)) : 'On order'}</div></div>
+            <button class="pill" data-action="receive" data-id="${esc(i.id)}">${icon('truck', 'ico-s')} Received</button></div>
+            <button class="btn text small" data-action="unorder" style="margin:4px auto 0;display:flex">Cancel order</button>` : ''}
+        </div>
       </div>
       <div class="actions"><div class="wrap"><button class="btn" data-action="save-count">Save count</button></div></div>`;
     } else if (s.type === 'edit' || s.type === 'add') {
@@ -228,19 +275,35 @@
           <div class="field"><label for="f-grp">Group</label><select id="f-grp" data-f="grp">${SL.GROUPS.map((g) => `<option${g === i.grp ? ' selected' : ''}>${g}</option>`).join('')}</select></div>
           <div class="field"><label for="f-sec">Section</label><input id="f-sec" data-f="sec" value="${esc(i.sec)}" list="secs" autocomplete="off" placeholder="e.g. Dairy & eggs" maxlength="60">
             <datalist id="secs">${secs.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div>
-          <div class="field"><label for="f-brand">Brand / shop</label><input id="f-brand" data-f="brand" value="${esc(i.brand)}" autocomplete="off" maxlength="80"></div>
+          <div class="field"><label for="f-brand">Brand</label><input id="f-brand" data-f="brand" value="${esc(i.brand)}" autocomplete="off" maxlength="80"></div>
+          <div class="field"><label for="f-supplier">Bought from</label><input id="f-supplier" data-f="supplier" value="${esc(i.supplier || '')}" list="sups" autocomplete="off" placeholder="e.g. Foodcom, Blinkit" maxlength="60">
+            <datalist id="sups">${[...new Set(items.map((x) => x.supplier).filter(Boolean))].sort().map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div>
         </div>
         <div class="sec-h">How it is counted</div>
         <div class="group">
           <div class="field"><label for="f-unit">Count in</label><select id="f-unit" data-f="unit">${SL.UNITS.map((u) => `<option${u === i.unit ? ' selected' : ''}>${u}</option>`).join('')}</select></div>
           <div class="field"><label for="f-pack">Size of one (optional)</label><input id="f-pack" data-f="pack" value="${esc(i.pack)}" placeholder="e.g. 500 g" autocomplete="off" maxlength="40"></div>
           <div class="field"><label for="f-low">Running low at (optional)</label><input id="f-low" data-f="low" value="${i.low == null ? '' : esc(i.low)}" inputmode="decimal" placeholder="e.g. 2" autocomplete="off"></div>
+          <div class="field"><label for="f-par">Full at: order back up to (optional)</label><input id="f-par" data-f="par" value="${i.par == null ? '' : esc(i.par)}" inputmode="decimal" placeholder="e.g. 6" autocomplete="off"></div>
+          <div class="field"><label for="f-step">Order in lots of (optional)</label><input id="f-step" data-f="step" value="${i.step == null ? '' : esc(i.step)}" inputmode="decimal" placeholder="e.g. 100 for a box of 100" autocomplete="off"></div>
+          <div class="field"><label for="f-expires">Use by (optional)</label><input id="f-expires" data-f="expires" type="date" value="${esc(i.expires || '')}"></div>
           ${s.type === 'add' ? `<div class="field"><label for="f-qty">How many now (optional)</label><input id="f-qty" data-f="qty" value="${esc(i.qty == null ? '' : i.qty)}" inputmode="decimal" autocomplete="off"></div>` : ''}
           <div class="field"><label for="f-note">Note (optional)</label><input id="f-note" data-f="note" value="${esc(i.note)}" placeholder="e.g. Foodcom · order 2 days ahead" autocomplete="off" maxlength="200"></div>
         </div>
         ${s.type === 'edit' ? '<button class="btn danger" data-action="delete" style="margin-top:18px">Delete item</button>' : ''}
       </div>
       <div class="actions"><div class="wrap"><button class="btn" data-action="save-item">${s.type === 'add' ? 'Add item' : 'Save'}</button></div></div>`;
+    } else if (s.type === 'receive') {
+      const i = find(s.id);
+      if (!i) return closeSheet();
+      html = navbar('Delivery received') + `<div class="wrap">
+        <div class="big-name">${esc(i.name)}</div>
+        <div class="muted">${esc([i.supplier, i.pack && `${i.pack} ${i.unit}`].filter(Boolean).join(' · '))}</div>
+        <p class="small" style="margin-top:14px"><b>How many arrived?</b> This is added to what is already on the shelf (${i.qty == null ? 'not counted' : esc(SL.amount(i, i.qty))}).</p>
+        ${counter(i, i.ordered_qty != null ? i.ordered_qty : SL.orderQty(i))}
+        <div class="group" style="margin-top:10px"><div class="field"><label for="r-expires">Use by (optional)</label><input id="r-expires" type="date" value="${esc(i.expires || '')}"></div></div>
+      </div>
+      <div class="actions"><div class="wrap"><button class="btn" data-action="save-receive">Add to stock</button></div></div>`;
     } else if (s.type === 'countall') {
       const i = find(s.ids[s.idx]);
       if (!i) { s.idx++; return s.idx >= s.ids.length ? finishCountAll() : renderSheet(); }
@@ -271,7 +334,7 @@
   }
 
   function queueCount(id, qty) {
-    outbox.push({ id, qty, at: new Date().toISOString() });
+    outbox.push({ id, qty, at: new Date().toISOString(), by: name });
     LS.set('ms-outbox', outbox);
     refresh();
   }
@@ -285,10 +348,11 @@
   async function saveItem() {
     const s = ui.sheet, f = readForm();
     if (!f.name) { toast('Give the item a name'); return; }
-    for (const k of ['low', 'qty']) {
+    const LABEL = { low: 'Running low at', qty: 'How many now', par: 'Full at', step: 'Order in lots of' };
+    for (const k of Object.keys(LABEL)) {
       if (f[k] === undefined || f[k] === '') { f[k] = null; continue; }
       f[k] = SL.parseQty(f[k]);
-      if (f[k] == null) { toast(k === 'low' ? 'Running low at must be a number' : 'How many now must be a number'); return; }
+      if (f[k] == null || (k === 'step' && f[k] === 0)) { toast(`${LABEL[k]} must be a number`); return; }
     }
     let id = s.id;
     if (s.type === 'add') {
@@ -350,10 +414,40 @@
         await refresh(); closeSheet(); toast(`Deleted ${i.name}`);
         break;
       }
-      case 'whatsapp': window.open('https://wa.me/?text=' + encodeURIComponent(SL.shoppingText(view())), '_blank', 'noopener'); break;
-      case 'copy':
-        try { await navigator.clipboard.writeText(SL.shoppingText(view())); toast('List copied'); } catch (e) { toast('Could not copy. Press and hold the preview to copy.'); }
+      case 'send-supplier': {
+        const sp = SL.orderList(view()).suppliers.find((x) => x.supplier === el.dataset.v);
+        if (sp) window.open('https://wa.me/?text=' + encodeURIComponent(SL.orderText(sp)), '_blank', 'noopener');
         break;
+      }
+      case 'mark-ordered': {
+        const sp = SL.orderList(view()).suppliers.find((x) => x.supplier === el.dataset.v);
+        if (!sp) break;
+        const r = await API.order(pin, sp.items.map((x) => ({ id: x.item.id, qty: x.qty })), name);
+        if (r.error) { toast('No internet. Not marked, try again when connected.'); break; }
+        await refresh(); toast(`${sp.supplier}: ${sp.items.length} item${sp.items.length === 1 ? '' : 's'} marked as ordered`);
+        break;
+      }
+      case 'unorder': {
+        const r = await API.unorder(pin, s.id);
+        if (r.error) { toast('No internet. Try again when connected.'); break; }
+        await refresh(); renderSheet(); toast('Order cancelled');
+        break;
+      }
+      case 'receive': openSheet({ type: 'receive', id: el.dataset.id }); break;
+      case 'save-receive': {
+        const v = readCount(); if (v == null) return;
+        if (!(v > 0)) { toast('Type how many arrived'); return; }
+        const i = find(s.id), r = await API.receive(pin, s.id, v, name, $('#r-expires').value || null);
+        if (r.error) { toast('No internet. Not saved yet, try again when connected.'); return; }
+        await refresh(); closeSheet(); toast(`Added ${SL.amount(i, v)} of ${i.name}`);
+        break;
+      }
+      case 'copy': {
+        const text = SL.orderList(view()).suppliers.map((sp) => SL.orderText(sp)).join('\n\n');
+        try { await navigator.clipboard.writeText(text); toast('Orders copied'); } catch (e) { toast('Could not copy on this phone'); }
+        break;
+      }
+      case 'change-name': name = ''; LS.set('ms-name', null); render(); break;
       case 'refresh': await refresh(); toast(ui.offline ? 'Still offline' : 'Up to date'); break;
       case 'lock': if (confirm('Lock this phone? The kitchen PIN will be needed again.')) lockOut(''); break;
     }
@@ -377,6 +471,11 @@
   document.addEventListener('submit', (e) => {
     e.preventDefault();
     if (e.target.dataset.form === 'unlock') unlock($('#pin').value.trim());
+    if (e.target.dataset.form === 'name') {
+      const v = $('#name').value.trim().replace(/\s+/g, ' ');
+      if (!v) { $('#name-err').textContent = 'Type your name'; return; }
+      name = v.slice(0, 30); LS.set('ms-name', name); render(); refresh();
+    }
   });
   document.addEventListener('input', (e) => {
     if (e.target.id === 'q') { ui.search = e.target.value; $('#cats').innerHTML = catsHtml(); $('#list').innerHTML = listHtml(); }
@@ -395,5 +494,5 @@
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
   render();
   refresh();
-  window.__stock = { ui, state: () => ({ items, outbox, pin }) };
+  window.__stock = { ui, state: () => ({ items, outbox, pin, name }) };
 })();

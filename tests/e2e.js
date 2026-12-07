@@ -27,7 +27,15 @@ const URL = 'http://localhost:8766/';
   await page.waitForFunction(() => document.querySelector('#lock-err').textContent === 'Wrong PIN');
   await shot('s1-lock');
   await page.fill('#pin', '1234'); await page.press('#pin', 'Enter');
+  // ----- name, once per phone -----
+  await page.waitForSelector('#name');
+  await page.click('.lock .btn');
+  assert.equal(await page.textContent('#name-err'), 'Type your name');
+  await shot('s1b-name');
+  await page.fill('#name', ' Vijay '); await page.press('#name', 'Enter');
   await page.waitForSelector('#list .cell');
+  assert.ok((await page.textContent('.wrap')).includes('Weekly stocktake is due'), 'stocktake banner before the first count');
+  assert.equal(await page.getAttribute('a[href="stocktake.ics"]', 'href'), 'stocktake.ics');
   assert.equal(await page.locator('#list .cell').count(), 117, 'whole starting list');
   for (const g of ['Ingredients', 'Packaging', 'Consumables']) assert.ok(await page.locator('.grp-h h2', { hasText: g }).count(), g);
   await fits('stock list'); await shot('s2-stock');
@@ -124,16 +132,46 @@ const URL = 'http://localhost:8766/';
   await page.fill('#q', '');
   console.log('add + delete ok');
 
-  // ----- low list + WhatsApp -----
-  await page.click('nav [data-tab="low"]');
-  const pre = await page.textContent('pre.share');
-  assert.ok(/^Monterra shopping list – \d+ \w{3}\n\n\*Ingredients\*\n• Butter \(Premium\) · President Unsalted — 3 packs left, low at 4\n/.test(pre) && /\*Packaging\*\n• 200 ml Clear PET Dome Dessert Box \(with lid\) · Bakeyy — 40 pcs left, low at 100/.test(pre), pre);
-  assert.equal(await page.locator('.sec-h', { hasText: 'Packaging' }).count(), 1, 'low list split by category');
-  await fits('low'); await shot('s7-low');
-  await page.click('[data-action="whatsapp"]');
-  const opened = await page.evaluate(() => window.__opened);
-  assert.ok(opened.startsWith('https://wa.me/?text=Monterra%20shopping%20list'), opened);
-  console.log('low list + whatsapp ok');
+  // ----- order tab: per supplier, mark ordered, received -----
+  await page.click('nav [data-tab="order"]');
+  let txt = await page.textContent('.wrap');
+  assert.ok(/Blinkit[\s\S]*Butter \(Premium\)/.test(txt) && /Bakeyy[\s\S]*200 ml Clear PET Dome/.test(txt), 'grouped by supplier: ' + txt.slice(0, 400));
+  await fits('order'); await shot('s7-order');
+  await page.click('[data-action="send-supplier"][data-v="Bakeyy"]');
+  const opened = decodeURIComponent(await page.evaluate(() => window.__opened));
+  assert.ok(opened.includes('Monterra order') && opened.includes('*Bakeyy*') && opened.includes('• 200 ml Clear PET Dome Dessert Box (with lid) (Bakeyy) — 300 pcs'), opened);
+  await page.click('[data-action="mark-ordered"][data-v="Bakeyy"]');
+  await page.waitForSelector('[data-action="receive"]');
+  txt = await page.textContent('.wrap');
+  assert.ok(/Ordered, waiting for delivery[\s\S]*300 pcs from Bakeyy · Vijay/.test(txt), txt.slice(-300));
+  assert.ok(!(await page.locator('[data-action="send-supplier"][data-v="Bakeyy"]').count()), 'ordered items leave the order list');
+  await page.click('[data-action="receive"]');
+  assert.equal(await page.inputValue('#count'), '300', 'arrived amount starts at what was ordered');
+  await page.fill('#count', '200');
+  await page.fill('#r-expires', '2027-06-01');
+  await fits('receive'); await shot('s8-receive');
+  await page.click('[data-action="save-receive"]');
+  await page.waitForFunction(() => !document.querySelector('.sheet'));
+  let s1 = await st(); let box = s1.items.find((i) => i.id === '200-ml-clear-pet-dome-dessert-box-with-lid');
+  assert.deepEqual([box.qty, box.ordered_at, box.counted_by], [240, null, 'Vijay'], 'delivery added on top of the 40 counted');
+  console.log('order + receive ok');
+
+  // ----- use-by -----
+  await page.click('nav [data-tab="stock"]');
+  await cellFor('Whipping Cream').click();
+  await page.click('[data-action="edit"]');
+  const soon = new Date(Date.now() + 86400000); const iso = `${soon.getFullYear()}-${String(soon.getMonth() + 1).padStart(2, '0')}-${String(soon.getDate()).padStart(2, '0')}`;
+  await page.fill('#f-expires', iso);
+  await page.click('[data-action="save-item"]');
+  await page.waitForSelector('[data-action="save-count"]');
+  assert.ok((await page.textContent('.sheet')).includes('Use by tomorrow'));
+  await page.fill('#count', '3'); await page.click('[data-action="save-count"]');
+  await page.waitForFunction(() => !document.querySelector('.sheet'));
+  assert.ok((await cellFor('Whipping Cream').textContent()).includes('Use by tomorrow'), 'tag on the list');
+  await page.click('nav [data-tab="order"]');
+  assert.ok(/Use first[\s\S]*Whipping Cream/.test(await page.textContent('.wrap')), 'use-first list');
+  await shot('s9-usefirst');
+  console.log('use-by ok');
 
   // ----- offline: count waits, then sends -----
   await page.click('nav [data-tab="stock"]');
@@ -152,6 +190,8 @@ const URL = 'http://localhost:8766/';
   // ----- reload keeps PIN and figures; lock clears -----
   await page.reload(); await page.waitForSelector('#list .cell');
   assert.ok((await cellFor('Butter (Premium)').textContent()).includes('3 packs'));
+  s = await st(); assert.equal(s.name, 'Vijay', 'name remembered');
+  assert.equal(s.items.find((i) => i.id === 'milk').counted_by, 'Vijay', 'offline count keeps the name');
   await page.click('[data-action="lock"]');
   await page.waitForSelector('#pin');
   s = await st(); assert.equal(s.pin, null); assert.equal(s.items.length, 0);

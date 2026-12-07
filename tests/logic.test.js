@@ -86,3 +86,60 @@ test('groups: filter by category and section', () => {
   assert.deepEqual(ids(L.groups(list, '', { grp: 'All' })), ['b', 'f', 'p']);
   assert.deepEqual(L.sections(list, 'Ingredients'), ['Dairy', 'Flours']);
 });
+
+// ---------- orders, use-by, stocktake ----------
+const D = (s) => new Date(s + 'T09:00:00+05:30');
+
+test('orderQty: up to the full level, in whole steps', () => {
+  assert.equal(L.orderQty(it({ qty: 12, low: 20, par: 40, step: 20, unit: 'kg' })), 40);
+  assert.equal(L.orderQty(it({ qty: 2, low: 3, par: 6, step: 1 })), 4);
+  assert.equal(L.orderQty(it({ qty: 2.5, low: 3, par: 6 })), 4, 'rounds up, step defaults to 1');
+  assert.equal(L.orderQty(it({ qty: 1, low: 1, par: null })), 1, 'no full level: order at least one step');
+  assert.equal(L.orderQty(it({ qty: 60, low: 100, par: 300, step: 100 })), 300);
+});
+
+test('orderList: low items not yet ordered, by supplier; ordered ones listed apart', () => {
+  const list = [
+    it({ id: 'f', name: 'Flour', supplier: 'TWF', qty: 12, low: 20, par: 40, step: 20, unit: 'kg', pack: '' }),
+    it({ id: 'b', name: 'Butter', supplier: 'Blinkit', qty: 2, low: 3, par: 6 }),
+    it({ id: 'c', name: 'Castor', supplier: 'Foodcom', qty: 1, low: 2, par: 4, unit: 'kg', pack: '', note: 'Foodcom · order 2 days ahead' }),
+    it({ id: 'm', name: 'Milk', supplier: 'Blinkit', qty: 1, low: 6, par: 12, ordered_at: '2026-12-07T04:00:00Z', ordered_qty: 11 }),
+    it({ id: 'x', name: 'Fine', supplier: 'Blinkit', qty: 9, low: 3 }),
+    it({ id: 'n', name: 'Nobody', supplier: '', qty: 0, low: 1, par: 2 }),
+  ];
+  const o = L.orderList(list);
+  assert.deepEqual(o.suppliers.map((s) => [s.supplier, s.items.map((x) => [x.item.id, x.qty])]),
+    [['Blinkit', [['b', 4]]], ['Foodcom', [['c', 3]]], ['TWF', [['f', 40]]], ['Other', [['n', 2]]]]);
+  assert.deepEqual(o.ordered.map((i) => i.id), ['m']);
+});
+
+test('orderText: one message per supplier, with the note once', () => {
+  const s = { supplier: 'Foodcom', items: [
+    { item: it({ name: 'White Castor', brand: 'Mawana', unit: 'kg', pack: '', note: 'Foodcom · order 2 days ahead' }), qty: 3 },
+    { item: it({ name: 'Butter', brand: 'President' }), qty: 2 },
+  ] };
+  assert.equal(L.orderText(s, new Date(2026, 11, 7)), [
+    'Monterra order – 7 Dec',
+    '*Foodcom*',
+    '• White Castor (Mawana) — 3 kg',
+    '• Butter (President) — 2 packs (500 g)',
+  ].join('\n'));
+});
+
+test('useFirst: expired and due within 3 days, soonest first', () => {
+  const list = [it({ id: 'a', expires: '2026-12-09' }), it({ id: 'b', expires: '2026-12-06' }), it({ id: 'c', expires: '2026-12-20' }),
+    it({ id: 'd', expires: null }), it({ id: 'e', expires: '2026-12-08', qty: 0 })];
+  assert.deepEqual(L.useFirst(list, D('2026-12-07')).map((i) => i.id), ['b', 'a']);
+  assert.equal(L.expiryLabel('2026-12-06', D('2026-12-07')), 'Expired');
+  assert.equal(L.expiryLabel('2026-12-07', D('2026-12-07')), 'Use today');
+  assert.equal(L.expiryLabel('2026-12-08', D('2026-12-07')), 'Use by tomorrow');
+  assert.equal(L.expiryLabel('2026-12-09', D('2026-12-07')), 'Use by 9 Dec');
+});
+
+test('stocktakeDue: when fewer than half the items were counted in the last 7 days', () => {
+  const now = D('2026-12-14');
+  const recent = '2026-12-10T05:00:00Z', old = '2026-12-01T05:00:00Z';
+  assert.equal(L.stocktakeDue([it({ counted_at: recent }), it({ counted_at: old })], now), false);
+  assert.equal(L.stocktakeDue([it({ counted_at: recent }), it({ counted_at: old }), it({ counted_at: null })], now), true);
+  assert.equal(L.stocktakeDue([], now), false);
+});

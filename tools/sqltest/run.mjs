@@ -52,6 +52,29 @@ assert.ok(!(await list('4321')).items.some((i) => i.id === 'test-box'), 'deleted
 assert.ok(!('deleted' in (await list('4321')).items[0]), 'no deleted field');
 console.log('save / count / delete ok');
 
+// orders, deliveries, names, use-by
+const milk = async () => (await list('4321')).items.find((i) => i.id === 'milk');
+assert.equal((await milk()).supplier, 'Blinkit', 'seeded supplier');
+assert.equal(Number((await milk()).par), 12, 'seeded full level');
+await call('select public.stock_count($1, $2, $3, $4, $5) r', '4321', 'milk', 2, new Date().toISOString(), 'Vijay');
+await call('select public.stock_order($1, $2, $3) r', '4321', [{ id: 'milk', qty: 10 }], 'Shri');
+let m = await milk();
+assert.deepEqual([Number(m.qty), m.counted_by, Number(m.ordered_qty), m.ordered_by, !!m.ordered_at], [2, 'Vijay', 10, 'Shri', true]);
+await call('select public.stock_receive($1, $2, $3, $4, $5) r', '4321', 'milk', 10, 'Thrisha', '2026-12-10');
+m = await milk();
+assert.deepEqual([Number(m.qty), m.counted_by, m.ordered_at, m.expires], [12, 'Thrisha', null, '2026-12-10'], 'delivery adds on and clears the order');
+assert.deepEqual(await call('select public.stock_receive($1, $2, $3, $4, $5) r', '4321', 'milk', 0, '', null), { error: 'bad' });
+await call('select public.stock_order($1, $2, $3) r', '4321', [{ id: 'milk', qty: 6 }], 'Shri');
+await call('select public.stock_count($1, $2, $3, $4, $5) r', '4321', 'milk', 9, new Date().toISOString(), 'Vijay');
+assert.equal((await milk()).ordered_at, null, 'a count above the low level clears the order');
+await call('select public.stock_order($1, $2, $3) r', '4321', [{ id: 'milk', qty: 6 }], 'Shri');
+await call('select public.stock_unorder($1, $2) r', '4321', 'milk');
+assert.equal((await milk()).ordered_at, null, 'order can be cancelled');
+await call('select public.stock_save($1, $2) r', '4321', { ...(await milk()), supplier: 'Arokya agent', par: '14', step: '2', expires: '' });
+m = await milk();
+assert.deepEqual([m.supplier, Number(m.par), Number(m.step), m.expires, Number(m.qty)], ['Arokya agent', 14, 2, null, 9], 'edit saves supplier/full/step, keeps count');
+console.log('orders / deliveries / names / use-by ok');
+
 // wrong-PIN lockout
 for (let k = 0; k < 19; k++) await list('1111');
 assert.deepEqual(await list('4321'), { error: 'locked' }, 'locked after 20 wrong tries');
