@@ -24,11 +24,12 @@
 
   let pin = LS.get('ms-pin', null);
   let items = LS.get('ms-cache', []);
+  let perWeek = SL.usage(LS.get('ms-moves', []));
   let outbox = LS.get('ms-outbox', []);
   let name = LS.get('ms-name', '');
   const ui = { tab: 'stock', search: '', grp: LS.get('ms-grp', 'All'), sec: '', sheet: null, offline: false, lockMsg: '', syncedAt: LS.get('ms-synced', null) };
 
-  const view = () => SL.applyOutbox(items, outbox);
+  const view = () => SL.applyOutbox(items, outbox).map((i) => (perWeek[i.id] != null ? Object.assign({}, i, { perWeek: perWeek[i.id] }) : i));
   const find = (id) => view().find((i) => i.id === id);
 
   let toastTimer;
@@ -61,7 +62,8 @@
       const n = (v) => (v == null ? null : Number(v));
       items = r.items.map((i) => Object.assign({}, i, { qty: n(i.qty), low: n(i.low), par: n(i.par), step: n(i.step), ordered_qty: n(i.ordered_qty) }));
       ui.offline = false; ui.syncedAt = new Date().toISOString();
-      LS.set('ms-cache', items); LS.set('ms-synced', ui.syncedAt);
+      perWeek = SL.usage(r.moves || []);
+      LS.set('ms-cache', items); LS.set('ms-moves', r.moves || []); LS.set('ms-synced', ui.syncedAt);
     } else if (r.error === 'pin') return lockOut('The kitchen PIN was changed. Enter the new PIN.');
     else if (r.error === 'locked') toast('Too many wrong PINs were tried. Wait 15 minutes.');
     else ui.offline = true;
@@ -70,7 +72,7 @@
   }
 
   function lockOut(msg) {
-    pin = null; items = []; LS.set('ms-pin', null); LS.set('ms-cache', null);
+    pin = null; items = []; LS.set('ms-pin', null); LS.set('ms-cache', null); LS.set('ms-moves', null); perWeek = {};
     ui.lockMsg = msg || ''; ui.sheet = null; $('#sheet').innerHTML = '';
     render();
   }
@@ -217,6 +219,7 @@
             <button class="tickbox${ticked ? ' on' : ''}" data-action="tick" data-id="${esc(i.id)}" role="checkbox" aria-checked="${ticked}" aria-label="On the order: ${esc(i.name)}">${ticked ? '✓' : ''}</button>
             <button class="main" data-action="open" data-id="${esc(i.id)}" style="text-align:left"><div class="t1">${esc(i.name)}</div>
               <div class="t2">${esc(i.qty == null ? 'Not counted' : `${SL.amount(i, i.qty)} left`)}${i.low != null ? ` · low at ${esc(SL.amount(i, i.low))}` : ''}</div>
+              ${SL.runsOut(i) && !SL.isLow(i) ? `<div class="t2"><b>Runs out in about ${esc(dayWord(SL.daysOfStock(i)))}</b> at the usual rate</div>` : ''}
               ${i.lead >= 2 ? `<div class="t2"><b>Takes ${esc(SL.leadLabel(i.lead).toLowerCase())}</b>, order now</div>` : ''}</button>
             <div class="q"><div class="n">${esc(SL.amount(i, qty))}</div>
               ${ticked ? (i.qty === 0 && i.list !== 'urgent' ? '<span class="tag">Urgent · none left</span>'
@@ -255,6 +258,19 @@
     </div>`;
   }
 
+  const dayWord = (d) => { const n = Math.max(0, Math.floor(d)); return n === 1 ? '1 day' : `${n} days`; };
+
+  // Usage per week, worked out from the last few weeks of counts and deliveries.
+  function usageHtml(i) {
+    if (i.perWeek == null) return `<div class="cell"><div class="main"><div class="t2">Usage</div><div class="t1 muted">Shows after counts at least 3 days apart</div></div></div>`;
+    const d = SL.daysOfStock(i), sug = SL.suggestLow(i);
+    return `<div class="cell"><div class="main"><div class="t2">Uses about</div><div class="t1">${esc(SL.amount(i, i.perWeek))} a week</div></div>
+        ${d != null ? `<div class="q"><div class="t2">Lasts</div><div class="n">${esc(dayWord(d))}</div></div>` : ''}</div>
+      ${sug != null && sug !== i.low ? `<div class="cell"><div class="main"><div class="t2">Suggested low level</div>
+        <div class="t1">${esc(SL.amount(i, sug))}${i.low != null ? ` <span class="muted small">now ${esc(SL.amount(i, i.low))}</span>` : ''}</div></div>
+        <button class="pill" data-action="use-suggest">Use this</button></div>` : ''}`;
+  }
+
   function renderSheet(anim) {
     const s = ui.sheet;
     if (!s) { $('#sheet').innerHTML = ''; return; }
@@ -272,6 +288,7 @@
         <div class="group" style="margin-top:16px">
           <div class="cell"><div class="main"><div class="t2">Bought from</div><div class="t1">${esc(i.supplier || 'Not set')}</div></div>
             ${i.lead != null ? `<div class="q"><div class="t2">Delivery</div><div class="n">${esc(SL.leadLabel(i.lead))}</div></div>` : ''}</div>
+          ${usageHtml(i)}
           ${i.expires ? `<div class="cell"><div class="main"><div class="t2">Use by</div><div class="t1">${esc(SL.expiryLabel(i.expires))}</div></div></div>` : ''}
           ${i.ordered_at ? `<div class="cell"><div class="main"><div class="t2">Ordered${i.ordered_by ? ` by ${esc(i.ordered_by)}` : ''}, ${when(i.ordered_at)}</div>
               <div class="t1">${i.ordered_qty != null ? esc(SL.amount(i, i.ordered_qty)) : 'On order'}</div></div>
@@ -482,17 +499,28 @@
       case 'tick': {
         const i = find(el.dataset.id);
         // unticking a low item keeps it visible (skip); an item added by hand just comes off
-        await mark(i.id, SL.onList(i) ? (SL.isLow(i) ? 'skip' : '') : '');
+        await mark(i.id, SL.onList(i) ? (SL.due(i) ? 'skip' : '') : '');
         break;
       }
       case 'urgent': { const i = find(el.dataset.id); await mark(i.id, i.list === 'urgent' ? '' : 'urgent'); break; }
-      case 'list-on': { const i = find(s.id); if (await mark(i.id, SL.isLow(i) ? '' : 'add')) toast('Added to the shopping list'); break; }
-      case 'list-off': { const i = find(s.id); if (await mark(i.id, SL.isLow(i) ? 'skip' : '')) toast('Taken off the shopping list'); break; }
+      case 'list-on': { const i = find(s.id); if (await mark(i.id, SL.due(i) ? '' : 'add')) toast('Added to the shopping list'); break; }
+      case 'list-off': { const i = find(s.id); if (await mark(i.id, SL.due(i) ? 'skip' : '')) toast('Taken off the shopping list'); break; }
       case 'list-urgent': { const i = find(s.id); if (await mark(i.id, i.list === 'urgent' ? '' : 'urgent')) toast(i.list === 'urgent' ? 'No longer urgent' : 'Marked urgent'); break; }
       case 'pick': openSheet({ type: 'pick', q: '' }); break;
+      case 'use-suggest': {
+        const i = find(s.id), low = SL.suggestLow(i);
+        const keep = ['name', 'grp', 'sec', 'brand', 'unit', 'pack', 'note', 'supplier', 'par', 'step', 'expires', 'lead'];
+        const f = Object.fromEntries(keep.map((k) => [k, i[k] == null ? '' : i[k]]));
+        // full level stays above the new low level
+        if (i.par != null && i.par <= low) f.par = low * 2;
+        const r = await API.save(pin, Object.assign({ id: i.id, low }, f));
+        if (r.error) { toast('No internet. Try again when connected.'); break; }
+        await refresh(); renderSheet(); toast(`Low level set to ${SL.amount(i, low)}`);
+        break;
+      }
       case 'pick-add': {
         const i = find(el.dataset.id);
-        if (await mark(i.id, SL.isLow(i) ? '' : 'add')) { toast(`Added ${i.name}`); renderSheet(); }
+        if (await mark(i.id, SL.due(i) ? '' : 'add')) { toast(`Added ${i.name}`); renderSheet(); }
         break;
       }
       case 'save-receive': {

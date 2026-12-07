@@ -29,11 +29,11 @@
 
   // Demo: same rules as the Supabase functions, kept in this browser.
   function demo() {
-    const KEY = 'ms-demo-db', PIN = '1234';
-    let db = null;
+    const KEY = 'ms-demo-db', MOVES = 'ms-demo-moves', PIN = '1234';
+    let db = null, moves = [];
     async function load() {
       if (db) return db;
-      try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) { db = null; }
+      try { db = JSON.parse(localStorage.getItem(KEY)); moves = JSON.parse(localStorage.getItem(MOVES)) || []; } catch (e) { db = null; }
       if (!db) {
         let seed = [];
         try { seed = await (await fetch('seed.json', { cache: 'no-store' })).json(); } catch (e) { /* no starting list */ }
@@ -41,7 +41,8 @@
       }
       return db;
     }
-    const keep = () => localStorage.setItem(KEY, JSON.stringify(db));
+    const keep = () => { localStorage.setItem(KEY, JSON.stringify(db)); localStorage.setItem(MOVES, JSON.stringify(moves)); };
+    const log = (id, at, kind, qty) => moves.push([id, at, kind, qty]);
     const wrap = (fn) => async (pin, ...a) => {
       if (window.__offline) return { error: 'offline' };
       await load();
@@ -52,12 +53,16 @@
     };
     return {
       demo: true,
-      list: wrap(() => ({ items: db.filter((i) => !i.deleted).map(({ deleted, ...i }) => i) })),
+      list: wrap(() => {
+        const since = new Date(Date.now() - 42 * 86400000).toISOString();
+        return { items: db.filter((i) => !i.deleted).map(({ deleted, ...i }) => i), moves: moves.filter((m) => m[1] > since) };
+      }),
       count: wrap((id, qty, at, by) => {
         if (qty == null || qty < 0) return { error: 'bad' };
         const i = db.find((x) => x.id === id && !x.deleted);
         if (i && (!i.counted_at || i.counted_at <= at)) {
           Object.assign(i, { qty, counted_at: at, counted_by: by || '' });
+          log(id, at, 'count', qty);
           if (i.low != null && qty > i.low) Object.assign(i, { ordered_at: null, ordered_qty: null });
         }
         return { ok: true };
@@ -71,8 +76,11 @@
       receive: wrap((id, qty, by, useBy) => {
         if (!(qty > 0)) return { error: 'bad' };
         const i = db.find((x) => x.id === id && !x.deleted);
-        if (i) Object.assign(i, { qty: (i.qty || 0) + qty, counted_at: new Date().toISOString(), counted_by: by || '',
-          ordered_at: null, ordered_qty: null, ordered_by: '', list: null, expires: useBy || i.expires || null });
+        if (i) {
+          Object.assign(i, { qty: (i.qty || 0) + qty, counted_at: new Date().toISOString(), counted_by: by || '',
+            ordered_at: null, ordered_qty: null, ordered_by: '', list: null, expires: useBy || i.expires || null });
+          log(id, i.counted_at, 'in', qty);
+        }
         return { ok: true };
       }),
       save: wrap((item) => {

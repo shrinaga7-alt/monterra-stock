@@ -33,13 +33,26 @@ alter table public.items add column if not exists ordered_by text not null defau
 alter table public.items add column if not exists lead numeric check (lead >= 0);         -- delivery takes this many days
 alter table public.items add column if not exists list text check (list in ('add', 'skip', 'urgent'));  -- shopping list: added by hand / unticked / urgent
 
+-- Every count and delivery, kept 90 days: the app works out usage per week from it.
+create table if not exists public.moves (
+  id bigserial primary key,
+  item_id text not null,
+  at timestamptz not null default now(),
+  kind text not null check (kind in ('count', 'in')),
+  qty numeric not null check (qty >= 0),
+  by text not null default ''
+);
+create index if not exists moves_at on public.moves (at);
+
 create table if not exists public.app_pin (id int primary key default 1 check (id = 1), pin_hash text not null);
 create table if not exists public.pin_fails (at timestamptz not null default now());
 
 alter table public.items enable row level security;
 alter table public.app_pin enable row level security;
 alter table public.pin_fails enable row level security;
-revoke all on public.items, public.app_pin, public.pin_fails from anon, authenticated;
+alter table public.moves enable row level security;
+revoke all on public.items, public.app_pin, public.pin_fails, public.moves from anon, authenticated;
+revoke all on sequence public.moves_id_seq from anon, authenticated;
 
 -- Returns null when the PIN is right, otherwise 'pin' or 'locked'.
 -- (Returns instead of raising, so the failed try is saved.)
@@ -66,14 +79,17 @@ declare e text := pin_error(pin);
 begin
   if e is not null then return jsonb_build_object('error', e); end if;
   return jsonb_build_object('items', coalesce((select jsonb_agg(to_jsonb(i) - 'deleted' order by i.sort, i.name)
-    from items i where not i.deleted), '[]'::jsonb));
+    from items i where not i.deleted), '[]'::jsonb),
+    -- last 6 weeks of counts and deliveries, as [item, time, kind, amount]
+    'moves', coalesce((select jsonb_agg(jsonb_build_array(m.item_id, m.at, m.kind, m.qty) order by m.at)
+    from moves m where m.at > now() - interval '42 days'), '[]'::jsonb));
 end $$;
 
 -- An older count (e.g. sent late from a phone that was offline) never replaces a newer one.
 drop function if exists public.stock_count(text, text, numeric, timestamptz);
 create or replace function public.stock_count(pin text, item_id text, amount numeric, at timestamptz, by text default '') returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
-declare e text := pin_error(pin);
+declare e text := pin_error(pin); n int;
 begin
   if e is not null then return jsonb_build_object('error', e); end if;
   if amount is null or amount < 0 or amount > 1000000 then return jsonb_build_object('error', 'bad'); end if;
@@ -81,6 +97,11 @@ begin
       ordered_at = case when low is not null and amount > low then null else ordered_at end,
       ordered_qty = case when low is not null and amount > low then null else ordered_qty end
     where id = item_id and not deleted and (counted_at is null or counted_at <= coalesce(at, now()));
+  get diagnostics n = row_count;
+  if n > 0 then
+    insert into moves (item_id, at, kind, qty, by) values (item_id, least(coalesce(at, now()), now()), 'count', amount, left(coalesce(by, ''), 40));
+    delete from moves where moves.at < now() - interval '90 days';
+  end if;
   return jsonb_build_object('ok', true);
 end $$;
 
@@ -118,13 +139,15 @@ end $$;
 -- A delivery arrived: add it to what is on the shelf (not a recount).
 create or replace function public.stock_receive(pin text, item_id text, amount numeric, by text default '', use_by date default null) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
-declare e text := pin_error(pin);
+declare e text := pin_error(pin); n int;
 begin
   if e is not null then return jsonb_build_object('error', e); end if;
   if amount is null or amount <= 0 or amount > 1000000 then return jsonb_build_object('error', 'bad'); end if;
   update items set qty = coalesce(qty, 0) + amount, counted_at = now(), counted_by = left(coalesce(by, ''), 40),
       ordered_at = null, ordered_qty = null, ordered_by = '', list = null, expires = coalesce(use_by, expires), updated_at = now()
     where id = item_id and not deleted;
+  get diagnostics n = row_count;
+  if n > 0 then insert into moves (item_id, kind, qty, by) values (item_id, 'in', amount, left(coalesce(by, ''), 40)); end if;
   return jsonb_build_object('ok', true);
 end $$;
 

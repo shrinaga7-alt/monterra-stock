@@ -64,6 +64,7 @@ LOWS = {
     'Blueberry (Imported)': 2, 'Strawberry (Mahabaleshwar)': 2, 'Apple': 1, 'Mango': 2, 'Robusta Banana': 1,
     'Dates (Khajoor)': 2, 'Dried Cranberries': 1, 'Carrots (Fresh)': 1, 'Desiccated Coconut': 1,
     'Walnut Kernels': 2, 'Hazelnuts': 1, 'Almonds (whole)': 1,
+    'Frozen Blueberry': 1, 'Frozen Strawberry': 1, 'Frozen Mango': 1,
     # packaging (pieces): tubs go out daily, boxes for whole cakes less often
     '200 ml Clear PET Dome Dessert Box (with lid)': 100, '250 ml Mousse Cup': 50, '250 cc Plastic Container': 100,
     '375 cc Plastic Container': 100, '400 ml Clear Square Plastic Container D-62 (with lid)': 50, '200 ml Acrylic Tub': 50,
@@ -87,11 +88,19 @@ STEP = {'All Purpose Flour': 20, 'Eggs (Brown)': 30, '200 ml Clear PET Dome Dess
 
 SUPPLIER = {'Dark Chocolate (46.5%)': 'Hyperpure', 'Whipping Cream': 'Hyperpure',
             'Gelatin Sheets': 'Amazon', 'Cocoa Powder (Dark)': 'Amazon', 'Pectin': 'Amazon', 'Agar Agar': 'Amazon',
-            'Butter (Premium)': 'Foodcom', 'Milk Chocolate (35.6%)': 'Foodcom'}
+            'Butter (Premium)': 'Foodcom', 'Milk Chocolate (35.6%)': 'Foodcom',
+            # owner, 7 Dec 2026
+            'Almond Flour': 'Amazon', 'Corn Syrup': 'Amazon', 'Coffee Powder (Instant)': 'Amazon', 'Coffee Roast Ground': 'Amazon',
+            'Vegetable Oil (Sunflower)': 'Foodcom', 'Eggs (Brown)': 'Blinkit', 'Fresh Cream (cooking)': 'Blinkit',
+            'Greek Yogurt': 'Blinkit', 'Curd': 'Blinkit', 'Condensed Milk (Cheap)': 'Blinkit'}
+NOTE = {'Coffee Powder (Instant)': 'If urgent: Blinkit', 'Coffee Roast Ground': 'If urgent: Blinkit',
+        'LPG Gas (commercial cylinder)': 'One cylinder lasts about 2 months'}
 
 
 # Delivery time in days (owner, 7 Dec 2026). Anything not listed is decided by lead_for().
-LEAD = {'All Purpose Flour': 14, 'Bread Flour': 14, 'Milk': 1, 'Curd': 0}
+LEAD = {'All Purpose Flour': 14, 'Bread Flour': 14, 'Milk': 1, 'Curd': 0, 'White Granulated': 0, 'Eggs (Brown)': 0,
+        'Greek Yogurt': 0, 'Whipping Cream': 1, 'Fresh Cream (cooking)': 1}
+FROZEN = ['Frozen Blueberry', 'Frozen Strawberry', 'Frozen Mango']   # next-day delivery
 
 
 def lead_for(it):
@@ -99,6 +108,8 @@ def lead_for(it):
         return LEAD[it['name']]
     if it['supplier'] == 'Amazon':
         return 4
+    if it['sec'] in ('Nuts', 'Frozen fruit'):
+        return 1
     if it['supplier'] in ('Foodcom', 'Hyperpure') or it['sec'] == 'Chocolate':
         return 2
     if it['grp'] == 'Packaging':
@@ -118,10 +129,10 @@ def supplier_for(it):
         return SUPPLIER[it['name']]
     if it['note'].startswith('Foodcom'):
         return 'Foodcom'
-    if it['sec'] == 'Dairy & eggs' and it['name'] != 'Coconut Milk':
+    if it['name'] == 'Milk':
         return 'Dairy supplier'
-    if it['note'].startswith('Foodcom'):
-        return 'Foodcom'
+    if it['sec'] == 'Frozen fruit':
+        return ''   # not known yet: set it in the app
     if it['brand'] == 'TWF':
         return 'TWF'
     if it['grp'] == 'Packaging':
@@ -209,6 +220,8 @@ for row in ws.iter_rows(min_row=4, values_only=True):
 
 for nm in ('Pectin', 'Agar Agar'):
     add(dict(name=nm, grp='Ingredients', sec='Leaveners & setting agents', brand='', unit='pack', pack='', low=None, note=''))
+for nm in FROZEN:
+    add(dict(name=nm, grp='Ingredients', sec='Frozen fruit', brand='', unit='kg', pack='', low=None, note=''))
 
 # ---- packaging + consumables (catalogue) ----
 cat = openpyxl.load_workbook(CATALOGUE, data_only=True)
@@ -260,8 +273,9 @@ for it in out:
     if it['low'] is not None and float(it['low']).is_integer():
         it['low'] = int(it['low'])
     it['supplier'] = supplier_for(it)
-    if it['supplier'] != 'Foodcom' and it['note'].startswith('Foodcom'):
+    if it['note'] == FOODCOM_NOTE:
         it['note'] = ''
+    it['note'] = NOTE.get(it['name'], it['note'])
     it['lead'] = lead_for(it)
     it['par'] = PAR.get(it['name'], max(it['low'] * 2, it['low'] + 1) if it['low'] is not None else None)
     it['step'] = STEP.get(it['name'])

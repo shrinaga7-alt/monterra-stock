@@ -74,6 +74,40 @@
     return Number(t);
   }
 
+  // ---------- usage ----------
+  // moves = [[item id, ISO time, 'count' | 'in', amount], ...] from the last few weeks.
+  // Used = what was on the shelf (plus deliveries) minus the next count. A count higher than that
+  // means something was not logged, so it counts as nothing used. Needs counts at least 3 days apart.
+  function usage(moves) {
+    const by = {};
+    for (const m of (moves || []).slice().sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))) {
+      const [id, at, kind, n] = m, u = by[id] || (by[id] = { level: null, used: 0, first: null, last: null });
+      if (kind === 'in') { if (u.level != null) u.level += Number(n); continue; }
+      if (u.level == null) u.first = at;
+      else { u.used += Math.max(0, u.level - Number(n)); u.last = at; }
+      u.level = Number(n);
+    }
+    const out = {};
+    for (const [id, u] of Object.entries(by)) {
+      const days = u.last ? (new Date(u.last) - new Date(u.first)) / 86400000 : 0;
+      if (days >= 3) out[id] = Math.round((u.used / days) * 7 * 100) / 100;
+    }
+    return out;
+  }
+
+  const SPARE_DAYS = 2;
+  // Days until it runs out at the usual rate (null until there is enough history).
+  const daysOfStock = (i) => (i.perWeek > 0 && i.qty != null ? Math.round((i.qty / (i.perWeek / 7)) * 10) / 10 : null);
+  // Will run out before a new order could arrive (delivery time + 2 spare days).
+  const runsOut = (i) => { const d = daysOfStock(i); return d != null && i.lead != null && d <= i.lead + SPARE_DAYS; };
+  // A low level that covers the delivery time plus 2 spare days at the usual rate.
+  function suggestLow(i) {
+    if (!(i.perWeek > 0) || i.lead == null) return null;
+    const need = (i.perWeek / 7) * (i.lead + SPARE_DAYS), unit = i.unit === 'kg' || i.unit === 'L' ? 0.5 : 1;
+    return Math.ceil(need / unit - 1e-9) * unit;
+  }
+  const due = (i) => isLow(i) || runsOut(i);
+
   // ---------- orders ----------
   // How much to order: back up to the full level (par), in whole steps (e.g. 20 kg sacks, 100 tubs).
   function orderQty(i) {
@@ -82,10 +116,10 @@
     return Math.max(step, Math.ceil(need / step - 1e-9) * step);
   }
 
-  // On the shopping list: low items unless someone unticked them ('skip'), plus anything added by hand ('add').
+  // On the shopping list: low items (or ones that will run out before a delivery) unless someone unticked them ('skip'), plus anything added by hand ('add').
   // Urgent ('urgent'): marked by someone, or none left at all. Urgent items are always on the list.
-  const onList = (i) => !i.ordered_at && (i.list === 'add' || i.list === 'urgent' || (isLow(i) && i.list !== 'skip'));
-  const candidate = (i) => !i.ordered_at && (i.list === 'add' || i.list === 'urgent' || isLow(i));
+  const onList = (i) => !i.ordered_at && (i.list === 'add' || i.list === 'urgent' || (due(i) && i.list !== 'skip'));
+  const candidate = (i) => !i.ordered_at && (i.list === 'add' || i.list === 'urgent' || due(i));
   const isUrgent = (i) => onList(i) && (i.list === 'urgent' || i.qty === 0);
 
   // Shopping list grouped by supplier, unticked items kept with on: false; plus those waiting for delivery.
@@ -136,7 +170,7 @@
 
   const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-  const api = { UNITS, GROUPS, fmtQty, isLow, lowItems, shoppingText, groups, sections, applyOutbox, parseQty, slug, amount, ordered, orderQty, orderList, orderText, onList, orderCount, isUrgent, urgentCount, leadLabel, useFirst, expiryLabel, daysLeft, stocktakeDue };
+  const api = { UNITS, GROUPS, fmtQty, isLow, lowItems, shoppingText, groups, sections, applyOutbox, parseQty, slug, amount, ordered, orderQty, orderList, orderText, onList, orderCount, isUrgent, urgentCount, leadLabel, useFirst, usage, daysOfStock, runsOut, suggestLow, due, expiryLabel, daysLeft, stocktakeDue };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SL = api;
 })(this);

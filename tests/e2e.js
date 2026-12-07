@@ -36,7 +36,7 @@ const URL = 'http://localhost:8766/';
   await page.waitForSelector('#list .cell');
   assert.ok((await page.textContent('.wrap')).includes('Weekly stocktake is due'), 'stocktake banner before the first count');
   assert.equal(await page.getAttribute('a[href="stocktake.ics"]', 'href'), 'stocktake.ics');
-  assert.equal(await page.locator('#list .cell').count(), 119, 'whole starting list');
+  assert.equal(await page.locator('#list .cell').count(), 122, 'whole starting list');
   for (const g of ['Ingredients', 'Packaging', 'Consumables']) assert.ok(await page.locator('.grp-h h2', { hasText: g }).count(), g);
   await fits('stock list'); await shot('s2-stock');
   console.log('unlock + list ok');
@@ -53,7 +53,7 @@ const URL = 'http://localhost:8766/';
   await page.reload(); await page.waitForSelector('#list .cell');
   assert.equal(await page.locator('#list .cell').count(), 17, 'category remembered');
   await page.click('[data-action="cat"][data-v="All"]');
-  assert.equal(await page.locator('#list .cell').count(), 119);
+  assert.equal(await page.locator('#list .cell').count(), 122);
   // the bar stays on screen after scrolling down
   await page.click('[data-action="cat"][data-v="Ingredients"]');
   await page.mouse.wheel(0, 4000); await page.waitForTimeout(300);
@@ -212,6 +212,34 @@ const URL = 'http://localhost:8766/';
   s = await st();
   assert.equal(s.outbox.length, 0); assert.equal(s.items.find((i) => i.id === 'milk').qty, 6);
   console.log('offline ok');
+
+  // ----- usage per week: last week's flour count is in the log, count again now -----
+  await page.evaluate(() => {
+    const m = JSON.parse(localStorage.getItem('ms-demo-moves')) || [];
+    m.push(['all-purpose-flour', new Date(Date.now() - 7 * 86400000).toISOString(), 'count', 44]);
+    localStorage.setItem('ms-demo-moves', JSON.stringify(m));
+  });
+  await page.reload(); await page.waitForSelector('#list .cell');
+  await cellFor('All Purpose Flour').click();
+  assert.ok((await page.textContent('.sheet')).includes('Shows after counts'), 'no usage yet');
+  await page.fill('#count', '30'); await page.click('[data-action="save-count"]');
+  await page.waitForFunction(() => !document.querySelector('.sheet'));
+  await cellFor('All Purpose Flour').click();
+  let sheet = await page.textContent('.sheet');
+  assert.ok(/14 kg\s*a week/.test(sheet), 'used 14 kg in 7 days');
+  assert.ok(sheet.includes('15 days'), 'lasts about 15 days');
+  assert.ok(sheet.includes('32 kg'), 'suggested low covers 2 weeks delivery + 2 days');
+  await fits('usage'); await shot('s10-usage');
+  await page.click('[data-action="back"]');
+  await page.click('nav [data-tab="order"]');
+  assert.ok((await page.textContent('#app')).includes('Runs out in about 15 days'), 'on the order before it is low');
+  await shot('s10b-runs-out');
+  await page.click('nav [data-tab="stock"]');
+  await cellFor('All Purpose Flour').click();
+  await page.click('[data-action="use-suggest"]');
+  await page.waitForFunction(() => /Low at 32 kg, full at 40 kg/.test(document.querySelector('.sheet').textContent));
+  await page.click('[data-action="back"]');
+  console.log('usage ok');
 
   // ----- reload keeps PIN and figures; lock clears -----
   await page.reload(); await page.waitForSelector('#list .cell');

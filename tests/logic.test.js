@@ -187,3 +187,37 @@ test('leadLabel: delivery time in plain words', () => {
   assert.deepEqual([0, 1, 2, 4, 7, 14, 10, null].map(L.leadLabel),
     ['Same day', 'Next day', '2 days', '4 days', '1 week', '2 weeks', '10 days', '']);
 });
+
+test('usage: what was used between counts, deliveries added in, per week', () => {
+  const day = (n) => new Date(Date.UTC(2026, 11, 1 + n)).toISOString();
+  const moves = [
+    ['flour', day(0), 'count', 40],
+    ['flour', day(3), 'count', 31],   // used 9
+    ['flour', day(4), 'in', 20],
+    ['flour', day(7), 'count', 42],   // 51 - 42 = used 9
+    ['milk', day(0), 'count', 10],
+    ['milk', day(1), 'count', 4],     // only 1 day apart: not enough to judge
+    ['eggs', day(0), 'count', 30],
+    ['eggs', day(7), 'count', 60],    // more than before with no delivery logged: counted as nothing used
+  ];
+  const u = L.usage(moves);
+  assert.equal(u.flour, 18);
+  assert.equal(u.milk, undefined);
+  assert.equal(u.eggs, 0);
+});
+
+test('runs out before the next delivery: goes on the list even above the low level', () => {
+  const flour = it({ id: 'flour', name: 'Flour', unit: 'kg', pack: '', qty: 30, low: 20, par: 40, step: 20, lead: 14, perWeek: 14 });
+  assert.equal(L.isLow(flour), false);
+  assert.equal(L.daysOfStock(flour), 15);
+  assert.equal(L.runsOut(flour), true);          // 15 days left, delivery takes 14 (+2 spare)
+  assert.equal(L.onList(flour), true);
+  assert.equal(L.runsOut({ ...flour, perWeek: 7 }), false);  // 30 days left
+  assert.equal(L.runsOut({ ...flour, perWeek: undefined }), false);
+  assert.equal(L.onList({ ...flour, list: 'skip' }), false);
+  // enough for the delivery time plus 2 spare days, in whole units (half kg / L)
+  assert.equal(L.suggestLow(flour), 32);
+  assert.equal(L.suggestLow(it({ unit: 'pack', lead: 1, perWeek: 5 })), 3);
+  assert.equal(L.suggestLow(it({ unit: 'L', lead: 1, perWeek: 3 })), 1.5);
+  assert.equal(L.suggestLow(it({ lead: null, perWeek: 5 })), null);
+});

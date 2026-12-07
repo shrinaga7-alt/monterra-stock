@@ -22,7 +22,7 @@ await db.exec('set role anon');
 const call = async (sql, ...p) => (await db.query(sql, p)).rows[0].r;
 const list = (pin) => call('select public.stock_list($1) r', pin);
 
-for (const t of ['items', 'app_pin', 'pin_fails']) {
+for (const t of ['items', 'app_pin', 'pin_fails', 'moves']) {
   await assert.rejects(db.query(`select * from public.${t}`), /permission denied/, t + ' closed');
 }
 await assert.rejects(db.query("select public.pin_error('4321')"), /permission denied/, 'pin_error closed');
@@ -30,7 +30,7 @@ await assert.rejects(db.query("insert into public.items (id, name) values ('x', 
 
 assert.deepEqual(await list('0000'), { error: 'pin' });
 const all = await list('4321');
-const seeded = existsSync(new URL('seed.sql', root)) ? 119 : 0;
+const seeded = existsSync(new URL('seed.sql', root)) ? 122 : 0;
 assert.equal(all.items.length, seeded, 'seed loaded once');
 console.log('pin + closed tables ok,', all.items.length, 'items');
 
@@ -78,7 +78,11 @@ assert.equal((await list('4321')).items.find((i) => i.id === 'salt').list, 'add'
 assert.deepEqual(await call('select public.stock_mark($1, $2, $3) r', '4321', 'salt', 'nonsense'), { error: 'bad' });
 await call('select public.stock_order($1, $2, $3) r', '4321', [{ id: 'salt', qty: 1 }], 'Shri');
 assert.equal((await list('4321')).items.find((i) => i.id === 'salt').list, null, 'ordering clears the tick');
-console.log('orders / deliveries / names / use-by / ticks ok');
+const mv = (await list('4321')).moves.filter((x) => x[0] === 'milk').map((x) => [x[2], Number(x[3])]);
+assert.deepEqual(mv, [['count', 2], ['in', 10], ['count', 9]], 'counts and deliveries are logged for usage');
+const tb = (await list('4321')).moves.filter((x) => x[0] === 'test-box').map((x) => Number(x[3]));
+assert.deepEqual(tb, [8], 'an old count that was ignored is not logged');
+console.log('orders / deliveries / names / use-by / ticks / usage log ok');
 
 // wrong-PIN lockout
 for (let k = 0; k < 19; k++) await list('1111');
