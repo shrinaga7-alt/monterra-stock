@@ -1,0 +1,5 @@
+seed.json
+supabase/seed.sql
+node_modules/
+tools/sqltest/node_modules/
+tools/sqltest/package-lock.json

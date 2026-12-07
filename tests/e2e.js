@@ -1,0 +1,136 @@
+// Demo mode, iPhone size. node tests/e2e.js <screenshot dir>   (needs: python -m http.server 8766)
+const { chromium, devices } = require('C:/Users/Shri/provincial-foods/node_modules/playwright');
+const assert = require('assert'), path = require('path');
+const OUT = process.argv[2];
+const URL = 'http://localhost:8766/';
+
+(async () => {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ ...devices['iPhone 13'], serviceWorkers: 'block' });
+  await ctx.addInitScript(() => { window.confirm = () => true; window.open = (u) => { window.__opened = u; }; });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  const shot = async (n) => { await page.waitForTimeout(350); if (OUT) await page.screenshot({ path: path.join(OUT, n + '.png') }); };
+  const fits = async (what) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth
+    && [...document.querySelectorAll('.sheet')].every((s) => s.scrollWidth <= s.clientWidth)), what + ' fits the phone');
+  const st = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__stock.state())));
+  const cellFor = (name) => page.locator('#list .cell', { has: page.locator('.t1', { hasText: new RegExp('^' + name.replace(/[()]/g, '\\$&') + '$') }) });
+
+  await page.goto(URL);
+  // ----- lock -----
+  await page.fill('#pin', '0000'); await page.click('.lock .btn');
+  await page.waitForFunction(() => document.querySelector('#lock-err').textContent === 'Wrong PIN');
+  await shot('s1-lock');
+  await page.fill('#pin', '1234'); await page.press('#pin', 'Enter');
+  await page.waitForSelector('#list .cell');
+  assert.equal(await page.locator('#list .cell').count(), 117, 'whole starting list');
+  for (const g of ['Ingredients', 'Packaging', 'Consumables']) assert.ok(await page.locator('.grp-h h2', { hasText: g }).count(), g);
+  await fits('stock list'); await shot('s2-stock');
+  console.log('unlock + list ok');
+
+  // ----- count one item -----
+  await cellFor('Butter (Premium)').click();
+  await page.fill('#count', '2');
+  await page.click('[data-action="step"][data-d="1"]');
+  assert.equal(await page.inputValue('#count'), '3');
+  await fits('item'); await shot('s3-item');
+  await page.click('[data-action="save-count"]');
+  await page.waitForFunction(() => !document.querySelector('.sheet'));
+  assert.ok((await cellFor('Butter (Premium)').textContent()).includes('3 packs'));
+  // bad input is refused
+  await cellFor('Butter (Premium)').click();
+  await page.fill('#count', 'abc'); await page.click('[data-action="save-count"]');
+  assert.ok(await page.locator('.sheet').count(), 'stays open on a bad number');
+  await page.click('.sheet [data-action="back"]');
+  console.log('count ok');
+
+  // ----- set a low level, then it shows in Low -----
+  await cellFor('Butter (Premium)').click();
+  await page.click('[data-action="edit"]');
+  await page.fill('#f-low', '4');
+  await fits('edit'); await shot('s4-edit');
+  await page.click('[data-action="save-item"]');
+  await page.waitForSelector('[data-action="save-count"]');
+  assert.ok((await page.textContent('.sheet')).includes('Low at 4 packs'));
+  await page.click('.sheet [data-action="back"]');
+  assert.ok(await cellFor('Butter (Premium)').locator('.tag', { hasText: 'Low' }).count(), 'low tag');
+  assert.equal(await page.textContent('nav .badge'), '1');
+  console.log('low level ok');
+
+  // ----- count all packaging -----
+  await page.click('[data-action="count-all"][data-grp="Packaging"]');
+  assert.ok((await page.textContent('.sheet')).includes('1 of 17'));
+  await page.fill('#count', '40'); await page.click('[data-action="save-next"]');
+  assert.ok((await page.textContent('.sheet')).includes('2 of 17'));
+  await page.click('[data-action="skip"]');
+  await page.fill('#count', '5'); await page.press('#count', 'Enter');
+  await fits('count all'); await shot('s5-countall');
+  await page.click('.sheet [data-action="back"]'); // Done
+  let s = await st();
+  const qty = (id) => s.items.find((i) => i.id === id).qty;
+  assert.deepEqual([qty('200-ml-clear-pet-dome-dessert-box-with-lid'), qty('250-ml-mousse-cup'), qty('250-cc-plastic-container')], [40, null, 5]);
+  console.log('count all ok');
+
+  // ----- add, search, delete -----
+  await page.fill('#q', 'gold leaf');
+  assert.ok((await page.textContent('#list')).includes('Nothing matches'));
+  await page.click('[data-action="add"]');
+  assert.equal(await page.inputValue('#f-name'), 'gold leaf', 'search text carried into the name');
+  await page.fill('#f-name', 'Edible Gold Leaf');
+  await page.selectOption('#f-grp', 'Ingredients');
+  await page.fill('#f-sec', 'Flavour & coffee');
+  await page.selectOption('#f-unit', 'pack'); await page.fill('#f-pack', '25 sheets');
+  await page.fill('#f-low', '1'); await page.fill('#f-qty', '1');
+  await fits('add'); await shot('s6-add');
+  await page.click('[data-action="save-item"]');
+  await page.waitForFunction(() => !document.querySelector('.sheet'));
+  await page.fill('#q', 'gold');
+  assert.ok((await page.textContent('#list')).includes('Edible Gold Leaf'));
+  assert.ok((await page.textContent('#list')).includes('1 pack'));
+  await cellFor('Edible Gold Leaf').click();
+  await page.click('[data-action="edit"]'); await page.click('[data-action="delete"]');
+  await page.waitForFunction(() => !document.querySelector('.sheet'));
+  assert.ok(!(await page.textContent('#list')).includes('Edible Gold Leaf'), 'deleted');
+  assert.ok((await page.textContent('#list')).includes('Goldwinner'), 'search also matches brand');
+  await page.fill('#q', '');
+  console.log('add + delete ok');
+
+  // ----- low list + WhatsApp -----
+  await page.click('nav [data-tab="low"]');
+  const pre = await page.textContent('pre.share');
+  assert.ok(/^Monterra shopping list – \d+ \w{3}\n\n\*Ingredients\*\n• Butter \(Premium\) · President Unsalted — 3 packs left, low at 4$/.test(pre), pre);
+  await fits('low'); await shot('s7-low');
+  await page.click('[data-action="whatsapp"]');
+  const opened = await page.evaluate(() => window.__opened);
+  assert.ok(opened.startsWith('https://wa.me/?text=Monterra%20shopping%20list'), opened);
+  console.log('low list + whatsapp ok');
+
+  // ----- offline: count waits, then sends -----
+  await page.click('nav [data-tab="stock"]');
+  await page.evaluate(() => { window.__offline = true; });
+  await cellFor('Milk').click(); await page.fill('#count', '6'); await page.click('[data-action="save-count"]');
+  await page.waitForSelector('.banner:has-text("waiting to send")');
+  assert.ok((await cellFor('Milk').textContent()).includes('6 packs'), 'shows at once');
+  assert.ok(await page.locator('.banner:has-text("Offline")').count());
+  await shot('s8-offline');
+  await page.evaluate(() => { window.__offline = false; window.dispatchEvent(new Event('online')); });
+  await page.waitForFunction(() => !document.querySelector('.banner') || ![...document.querySelectorAll('.banner')].some((b) => /waiting|Offline/.test(b.textContent)));
+  s = await st();
+  assert.equal(s.outbox.length, 0); assert.equal(s.items.find((i) => i.id === 'milk').qty, 6);
+  console.log('offline ok');
+
+  // ----- reload keeps PIN and figures; lock clears -----
+  await page.reload(); await page.waitForSelector('#list .cell');
+  assert.ok((await cellFor('Butter (Premium)').textContent()).includes('3 packs'));
+  await page.click('[data-action="lock"]');
+  await page.waitForSelector('#pin');
+  s = await st(); assert.equal(s.pin, null); assert.equal(s.items.length, 0);
+  console.log('reload + lock ok');
+
+  console.log('errors:', errors.length ? errors : 'none');
+  await browser.close();
+  if (errors.length) process.exit(1);
+})().catch((e) => { console.error(e); process.exit(1); });
