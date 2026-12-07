@@ -54,7 +54,7 @@ console.log('save / count / delete ok');
 
 // orders, deliveries, names, use-by
 const milk = async () => (await list('4321')).items.find((i) => i.id === 'milk');
-assert.equal((await milk()).supplier, 'Blinkit', 'seeded supplier');
+assert.equal((await milk()).supplier, 'Dairy supplier', 'seeded supplier');
 assert.equal(Number((await milk()).par), 12, 'seeded full level');
 await call('select public.stock_count($1, $2, $3, $4, $5) r', '4321', 'milk', 2, new Date().toISOString(), 'Vijay');
 await call('select public.stock_order($1, $2, $3) r', '4321', [{ id: 'milk', qty: 10 }], 'Shri');
