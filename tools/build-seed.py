@@ -85,8 +85,18 @@ STEP = {'All Purpose Flour': 20, 'Eggs (Brown)': 30, '200 ml Clear PET Dome Dess
         '250 ml Disposable Rectangle Container (Shagun-402)': 50, '250 cc Plastic Container': 100, '375 cc Plastic Container': 100}
 
 
+SUPPLIER = {'Dark Chocolate (46.5%)': 'Hyperpure', 'Whipping Cream': 'Hyperpure',
+            'Butter (Premium)': 'Foodcom', 'Milk Chocolate (35.6%)': 'Foodcom'}
+
+
 def supplier_for(it):
-    """First guess at where each item is bought; change it in the app."""
+    """Where each item is bought (owner's list, then best guesses); change it in the app."""
+    if it['name'] in SUPPLIER:
+        return SUPPLIER[it['name']]
+    if it['note'].startswith('Foodcom'):
+        return 'Foodcom'
+    if it['sec'] == 'Dairy & eggs' and it['name'] != 'Coconut Milk':
+        return 'Dairy supplier'
     if it['note'].startswith('Foodcom'):
         return 'Foodcom'
     if it['brand'] == 'TWF':
@@ -224,6 +234,8 @@ for it in out:
     if it['low'] is not None and float(it['low']).is_integer():
         it['low'] = int(it['low'])
     it['supplier'] = supplier_for(it)
+    if it['supplier'] != 'Foodcom' and it['note'].startswith('Foodcom'):
+        it['note'] = ''
     it['par'] = PAR.get(it['name'], max(it['low'] * 2, it['low'] + 1) if it['low'] is not None else None)
     it['step'] = STEP.get(it['name'])
 (OUT / 'seed.json').write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding='utf-8')
