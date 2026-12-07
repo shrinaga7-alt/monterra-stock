@@ -22,7 +22,7 @@
   let pin = LS.get('ms-pin', null);
   let items = LS.get('ms-cache', []);
   let outbox = LS.get('ms-outbox', []);
-  const ui = { tab: 'stock', search: '', sheet: null, offline: false, lockMsg: '', syncedAt: LS.get('ms-synced', null) };
+  const ui = { tab: 'stock', search: '', grp: LS.get('ms-grp', 'All'), sec: '', sheet: null, offline: false, lockMsg: '', syncedAt: LS.get('ms-synced', null) };
 
   const view = () => SL.applyOutbox(items, outbox);
   const find = (id) => view().find((i) => i.id === id);
@@ -119,7 +119,8 @@
   }
 
   function listHtml() {
-    const gs = SL.groups(view(), ui.search);
+    // a search looks through every category
+    const gs = SL.groups(view(), ui.search, ui.search ? {} : { grp: ui.grp, sec: ui.sec });
     if (!gs.length) return `<div class="empty">${ui.search ? `Nothing matches “${esc(ui.search)}”.` : 'No items yet.'}</div>`;
     let grp = null, out = '';
     for (const s of gs) {
@@ -132,11 +133,24 @@
     return out;
   }
 
+  function catsHtml() {
+    if (ui.search) return '';
+    const v = view().filter((i) => !i.deleted);
+    const n = (g) => (g === 'All' ? v.length : v.filter((i) => i.grp === g).length);
+    const chip = (act, val, label, on) => `<button class="chip${on ? ' on' : ''}" data-action="${act}" data-v="${esc(val)}">${esc(label)}</button>`;
+    let html = `<div class="chips" style="margin-top:12px">${['All', ...SL.GROUPS].map((g) => chip('cat', g, `${g} ${n(g)}`, ui.grp === g)).join('')}</div>`;
+    if (ui.grp !== 'All') {
+      html += `<div class="chips" style="margin-top:8px">${chip('sec', '', 'Every section', !ui.sec)}${SL.sections(v, ui.grp).map((s) => chip('sec', s, s, ui.sec === s)).join('')}</div>`;
+    }
+    return html;
+  }
+
   function stockHtml() {
     return `<div class="eyebrow">Monterra</div>
       <div class="head"><div class="title">Stock</div><button class="pill" data-action="add" style="margin-bottom:16px">${icon('plus', 'ico-s')} Add item</button></div>
       ${banners()}
       <label class="search">${icon('search', 'ico-s')}<input id="q" type="search" placeholder="Search items" value="${esc(ui.search)}" autocomplete="off" aria-label="Search items"></label>
+      <div id="cats">${catsHtml()}</div>
       <div id="list">${listHtml()}</div>
       <div style="display:flex;justify-content:center;gap:8px;margin-top:28px">
         <button class="btn text small" data-action="refresh">Refresh</button>
@@ -150,7 +164,7 @@
     const notes = [noLevel && `${noLevel} item${noLevel === 1 ? ' has' : 's have'} no low level, so ${noLevel === 1 ? 'it is' : 'they are'} never flagged. Tap an item to set one.`,
       notCounted && `${notCounted} item${notCounted === 1 ? ' has' : 's have'} a low level but no count yet.`].filter(Boolean);
     return `<div class="eyebrow">Monterra</div><div class="title">Running low</div>${banners()}
-      ${low.length ? `<div class="group">${low.map(cell).join('')}</div>
+      ${low.length ? `${SL.GROUPS.filter((g) => low.some((i) => i.grp === g)).map((g) => `<div class="sec-h">${g}</div><div class="group">${low.filter((i) => i.grp === g).map(cell).join('')}</div>`).join('')}
         <div style="display:grid;gap:10px;margin-top:16px">
           <button class="btn" data-action="whatsapp">${icon('send')} Send on WhatsApp</button>
           <button class="btn secondary" data-action="copy">${icon('copy')} Copy list</button>
@@ -284,6 +298,11 @@
     switch (a) {
       case 'tab': ui.tab = el.dataset.tab; renderMain(); window.scrollTo(0, 0); break;
       case 'open': openSheet({ type: 'item', id: el.dataset.id }); break;
+      case 'cat':
+        ui.grp = el.dataset.v; ui.sec = ''; LS.set('ms-grp', ui.grp);
+        $('#cats').innerHTML = catsHtml(); $('#list').innerHTML = listHtml();
+        break;
+      case 'sec': ui.sec = el.dataset.v; $('#cats').innerHTML = catsHtml(); $('#list').innerHTML = listHtml(); break;
       case 'back':
         if (s && s.type === 'edit') openSheet({ type: 'item', id: s.id });
         else if (s && s.type === 'countall') finishCountAll();
@@ -310,7 +329,7 @@
         if (s.idx >= s.ids.length) finishCountAll(); else { renderSheet(); $('#sheet .sheet').scrollTop = 0; }
         break;
       }
-      case 'add': openSheet({ type: 'add', draft: { name: ui.search, grp: 'Ingredients', sec: '', brand: '', unit: 'pack', pack: '', low: null, qty: null, note: '' } }); break;
+      case 'add': openSheet({ type: 'add', draft: { name: ui.search, grp: ui.grp === 'All' ? 'Ingredients' : ui.grp, sec: ui.sec, brand: '', unit: 'pack', pack: '', low: null, qty: null, note: '' } }); break;
       case 'edit': openSheet({ type: 'edit', id: s.id }); break;
       case 'save-item': await saveItem(); break;
       case 'delete': {
@@ -350,7 +369,7 @@
     if (e.target.dataset.form === 'unlock') unlock($('#pin').value.trim());
   });
   document.addEventListener('input', (e) => {
-    if (e.target.id === 'q') { ui.search = e.target.value; $('#list').innerHTML = listHtml(); }
+    if (e.target.id === 'q') { ui.search = e.target.value; $('#cats').innerHTML = catsHtml(); $('#list').innerHTML = listHtml(); }
     if (e.target.dataset.f === 'grp' && ui.sheet) { /* new group: section suggestions follow */
       const d = ui.sheet.type === 'add' ? ui.sheet.draft : null;
       if (d) { Object.assign(d, readForm()); renderSheet(); }

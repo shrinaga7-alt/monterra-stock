@@ -35,9 +35,11 @@
   }
 
   // Sections in the order their first item appears, items in sort order.
-  function groups(list, search) {
-    const q = (search || '').trim().toLowerCase();
-    const match = (i) => !q || [i.name, i.brand, i.sec, i.note].some((v) => (v || '').toLowerCase().includes(q));
+  // opts.grp / opts.sec narrow it to one category or section ('All' or empty = everything).
+  function groups(list, search, opts) {
+    const q = (search || '').trim().toLowerCase(), o = opts || {};
+    const inCat = (i) => (!o.grp || o.grp === 'All' || i.grp === o.grp) && (!o.sec || (i.sec || 'Other') === o.sec);
+    const match = (i) => inCat(i) && (!q || [i.name, i.brand, i.sec, i.note].some((v) => (v || '').toLowerCase().includes(q)));
     const items = live(list).filter(match).slice().sort(bySort);
     const out = [];
     for (const g of [...GROUPS, ...new Set(items.map((i) => i.grp).filter((g) => !GROUPS.includes(g)))]) {
@@ -51,6 +53,9 @@
     }
     return out;
   }
+
+  // Section names of one category, in list order.
+  const sections = (list, grp) => groups(list, '', { grp }).map((s) => s.sec);
 
   // Counts made on this phone that the server has not confirmed yet.
   function applyOutbox(list, outbox) {
@@ -71,7 +76,7 @@
 
   const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-  const api = { UNITS, GROUPS, fmtQty, isLow, lowItems, shoppingText, groups, applyOutbox, parseQty, slug, amount, ordered };
+  const api = { UNITS, GROUPS, fmtQty, isLow, lowItems, shoppingText, groups, sections, applyOutbox, parseQty, slug, amount, ordered };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SL = api;
 })(this);

@@ -76,3 +76,13 @@ test('parseQty: halves, commas, blanks', () => {
   assert.equal(L.parseQty('-1'), null);
   assert.equal(L.parseQty('abc'), null);
 });
+
+test('groups: filter by category and section', () => {
+  const list = [it({ id: 'p', name: 'Cake Box', grp: 'Packaging', sec: 'Boxes' }), it({ id: 'b', name: 'Butter', sec: 'Dairy' }),
+    it({ id: 'f', name: 'Flour', sec: 'Flours' })];
+  const ids = (g) => g.flatMap((s) => s.items.map((i) => i.id));
+  assert.deepEqual(ids(L.groups(list, '', { grp: 'Ingredients' })), ['b', 'f']);
+  assert.deepEqual(ids(L.groups(list, '', { grp: 'Ingredients', sec: 'Flours' })), ['f']);
+  assert.deepEqual(ids(L.groups(list, '', { grp: 'All' })), ['b', 'f', 'p']);
+  assert.deepEqual(L.sections(list, 'Ingredients'), ['Dairy', 'Flours']);
+});

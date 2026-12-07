@@ -1,5 +1,5 @@
 // Keeps the app opening without internet. Supabase calls are never cached.
-const CACHE = 'monterra-stock-v1';
+const CACHE = 'monterra-stock-v2';
 const FILES = ['./', 'index.html', 'app.js', 'api.js', 'logic.js', 'config.js', 'manifest.json', 'icon-180.png', 'icon-512.png',
   'vendor/inter-latin.woff2', 'vendor/inter-latin-ext.woff2'];
 

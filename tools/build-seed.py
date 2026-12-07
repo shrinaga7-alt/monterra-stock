@@ -41,6 +41,42 @@ CONSUMABLE_UNITS = {'Kitchen Roll (paper towel)': 'roll', 'Cling Wrap': 'roll', 
 UNIT_WORDS = {'kg': 'kg', 'l': 'L', 'pack': 'pack', 'packs': 'pack', 'tub': 'tub', 'tubs': 'tub', 'tin': 'tin', 'tins': 'tin',
               'roll': 'roll', 'rolls': 'roll'}
 
+# Minimum stock ("running low at"), in each item's own count unit. Sized for a small bakery
+# (about Rs 1.5-2 lakh a month, mostly dessert tubs and cakes): roughly what lasts until the
+# next delivery. Foodcom items keep their own "Reorder at" figure. Change any of these in the app.
+LOWS = {
+    # flours & sugars
+    'All Purpose Flour': 5, 'Aashirvaad Atta (whole wheat)': 1, 'Bread Flour': 1, 'Almond Flour': 1, 'Rolled Oats': 1,
+    'White Granulated': 1, 'Light Brown': 2, 'Dark Brown': 1, 'Honey': 1, 'Icing Sugar': 2, 'Corn Syrup': 1,
+    # dairy & eggs (bought often, used daily)
+    'Milk': 6, 'Whipping Cream': 4, 'Fresh Cream (cooking)': 2, 'Eggs (Brown)': 30, 'Butter (Premium)': 3,
+    'Condensed Milk (Cheap)': 2, 'Curd': 1, 'Greek Yogurt': 1, 'Coconut Milk': 2,
+    # chocolate, spreads, flavour
+    'Cocoa Powder (Medium)': 1, 'Cocoa Powder (Dark)': 1, 'Milk Chocolate (35.6%)': 1, 'White Chocolate': 1, 'Oreos (crushed)': 2,
+    'Digestive Biscuits': 1, 'Peanut Butter': 1, 'Coffee Powder (Instant)': 1, 'Coffee Roast Ground': 1, 'Lemon Juice': 1,
+    'Vanilla Extract': 1, 'Vanilla Essence': 1, 'Cinnamon Powder': 1, 'Tea Powder (Assam)': 1,
+    # used now and then: flag only when it runs out
+    'Nutmeg Powder': 0, 'Matcha Powder': 0, 'Red Food Colour': 0, 'Sea Salt': 0, 'Gluten': 0, 'Turmeric': 0,
+    'Xanthan Gum': 0, 'Basil Leaves': 0, 'Potato': 0,
+    'Baking Powder': 1, 'Baking Soda': 1, 'Salt': 1, 'Yeast (Instant Dry)': 1, 'Gelatin Sheets': 1,
+    'Vegetable Oil (Sunflower)': 2, 'Vinegar': 1,
+    # fruit & nuts
+    'Blueberry (Imported)': 2, 'Strawberry (Mahabaleshwar)': 2, 'Apple': 1, 'Mango': 2, 'Robusta Banana': 1,
+    'Dates (Khajoor)': 2, 'Dried Cranberries': 1, 'Carrots (Fresh)': 1, 'Desiccated Coconut': 1,
+    'Walnut Kernels': 2, 'Hazelnuts': 1, 'Almonds (whole)': 1,
+    # packaging (pieces): tubs go out daily, boxes for whole cakes less often
+    '200 ml Clear PET Dome Dessert Box (with lid)': 100, '250 ml Mousse Cup': 50, '250 cc Plastic Container': 100,
+    '375 cc Plastic Container': 100, '400 ml Clear Square Plastic Container D-62 (with lid)': 50, '200 ml Acrylic Tub': 50,
+    '7 × 7 inch Cake Base': 10, '7 × 7 inch Cake Box': 10, '9 × 9 inch Cake Base': 10, '9 × 9 inch Cake Box': 10,
+    '11 × 11 inch Cake Base': 5, '11 × 11 inch Cake Box': 5, 'Triangle Cake Slice Container (Dome Lid)': 50,
+    '250 ml Disposable Rectangle Container (Shagun-402)': 50, '5 × 7 PP Cover': 1, '8 × 8 Cake Bag': 20, '10 × 10 inch Brown Bag': 25,
+    # consumables
+    'Baking Sheets (parchment)': 1, 'Gloves (nitrile/latex)': 1, 'Hair Net': 1, 'Acetate Rolls (8x10cm)': 1, 'Piping bag': 20,
+    'Reusable Tissue Roll': 1, 'Dishwashing Liquid': 1, 'Dishwashing Scrubs': 2, 'Surface Sanitizer Spray': 1, 'Toilet Cleaner': 1,
+    'Handwash': 1, 'Cleaning Cloths / Microfiber': 3, 'Food Labels': 1, 'Cellotape': 1, 'Permanent Markers': 2,
+    'LPG Gas (commercial cylinder)': 1, 'Fly Traps': 1, 'Batteries (AA/AAA)': 2,
+}
+
 
 def slug(s):
     return re.sub(r'[^a-z0-9]+', '-', s.lower()).strip('-')
@@ -159,6 +195,12 @@ for row in ws_rows:
 
 out = [items[i] for i in order]
 for it in out:
+    if it['low'] is None and it['name'] in LOWS:
+        it['low'] = LOWS[it['name']]
+missing = [it['name'] for it in out if it['low'] is None]
+unknown = [n for n in LOWS if n not in {it['name'] for it in out}]
+assert not unknown, unknown
+for it in out:
     if it['low'] is not None and float(it['low']).is_integer():
         it['low'] = int(it['low'])
 (OUT / 'seed.json').write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding='utf-8')
@@ -183,4 +225,5 @@ for it in out:
 print('items', len(out), by)
 print('merged:', *merged, sep='\n  ')
 print('skipped:', *skipped, sep='\n  ')
+print('no minimum set:', missing)
 print('possible duplicates kept:', *[f'{a} / {b}' for a, b in MAYBE_SAME], sep='\n  ')

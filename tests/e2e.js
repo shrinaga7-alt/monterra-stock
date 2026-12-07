@@ -33,6 +33,21 @@ const URL = 'http://localhost:8766/';
   await fits('stock list'); await shot('s2-stock');
   console.log('unlock + list ok');
 
+  // ----- categories -----
+  await page.click('[data-action="cat"][data-v="Packaging"]');
+  assert.equal(await page.locator('#list .cell').count(), 17, 'packaging only');
+  await page.click('[data-action="sec"][data-v="Cake boxes & bases"]');
+  assert.equal(await page.locator('#list .cell').count(), 7, 'one section');
+  await fits('categories'); await shot('s2b-categories');
+  await page.fill('#q', 'butter');
+  assert.ok((await page.textContent('#list')).includes('Butter (Premium)'), 'search looks in every category');
+  await page.fill('#q', '');
+  await page.reload(); await page.waitForSelector('#list .cell');
+  assert.equal(await page.locator('#list .cell').count(), 17, 'category remembered');
+  await page.click('[data-action="cat"][data-v="All"]');
+  assert.equal(await page.locator('#list .cell').count(), 117);
+  console.log('categories ok');
+
   // ----- count one item -----
   await cellFor('Butter (Premium)').click();
   await page.fill('#count', '2');
@@ -103,7 +118,8 @@ const URL = 'http://localhost:8766/';
   // ----- low list + WhatsApp -----
   await page.click('nav [data-tab="low"]');
   const pre = await page.textContent('pre.share');
-  assert.ok(/^Monterra shopping list – \d+ \w{3}\n\n\*Ingredients\*\n• Butter \(Premium\) · President Unsalted — 3 packs left, low at 4$/.test(pre), pre);
+  assert.ok(/^Monterra shopping list – \d+ \w{3}\n\n\*Ingredients\*\n• Butter \(Premium\) · President Unsalted — 3 packs left, low at 4\n/.test(pre) && /\*Packaging\*\n• 200 ml Clear PET Dome Dessert Box \(with lid\) · Bakeyy — 40 pcs left, low at 100/.test(pre), pre);
+  assert.equal(await page.locator('.sec-h', { hasText: 'Packaging' }).count(), 1, 'low list split by category');
   await fits('low'); await shot('s7-low');
   await page.click('[data-action="whatsapp"]');
   const opened = await page.evaluate(() => window.__opened);
