@@ -46,6 +46,15 @@ const URL = 'http://localhost:8766/';
   assert.equal(await page.locator('#list .cell').count(), 17, 'category remembered');
   await page.click('[data-action="cat"][data-v="All"]');
   assert.equal(await page.locator('#list .cell').count(), 117);
+  // the bar stays on screen after scrolling down
+  await page.click('[data-action="cat"][data-v="Ingredients"]');
+  await page.mouse.wheel(0, 4000); await page.waitForTimeout(300);
+  const bar = await page.locator('.stickybar').boundingBox();
+  assert.ok(bar && bar.y <= 1, 'category bar pinned to the top: ' + JSON.stringify(bar));
+  await page.click('[data-action="sec"][data-v="Nuts"]');
+  assert.ok((await page.textContent('#list')).includes('Hazelnuts'));
+  await shot('s2c-pinned');
+  await page.click('[data-action="cat"][data-v="All"]');
   console.log('categories ok');
 
   // ----- count one item -----

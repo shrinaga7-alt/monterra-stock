@@ -46,7 +46,7 @@ UNIT_WORDS = {'kg': 'kg', 'l': 'L', 'pack': 'pack', 'packs': 'pack', 'tub': 'tub
 # next delivery. Foodcom items keep their own "Reorder at" figure. Change any of these in the app.
 LOWS = {
     # flours & sugars
-    'All Purpose Flour': 5, 'Aashirvaad Atta (whole wheat)': 1, 'Bread Flour': 1, 'Almond Flour': 1, 'Rolled Oats': 1,
+    'All Purpose Flour': 20, 'Aashirvaad Atta (whole wheat)': 1, 'Bread Flour': 1, 'Almond Flour': 1, 'Rolled Oats': 1,
     'White Granulated': 1, 'Light Brown': 2, 'Dark Brown': 1, 'Honey': 1, 'Icing Sugar': 2, 'Corn Syrup': 1,
     # dairy & eggs (bought often, used daily)
     'Milk': 6, 'Whipping Cream': 4, 'Fresh Cream (cooking)': 2, 'Eggs (Brown)': 30, 'Butter (Premium)': 3,

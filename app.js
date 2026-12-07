@@ -133,6 +133,14 @@
     return out;
   }
 
+  // scroll so the list starts right under the pinned bar
+  function toTop() {
+    const bar = $('.stickybar');
+    if (bar && window.scrollY > bar.offsetTop) window.scrollTo(0, bar.offsetTop);
+    const strip = document.querySelector('#cats .chips:last-child .chip.on');
+    if (strip) strip.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }
+
   function catsHtml() {
     if (ui.search) return '';
     const v = view().filter((i) => !i.deleted);
@@ -149,8 +157,10 @@
     return `<div class="eyebrow">Monterra</div>
       <div class="head"><div class="title">Stock</div><button class="pill" data-action="add" style="margin-bottom:16px">${icon('plus', 'ico-s')} Add item</button></div>
       ${banners()}
-      <label class="search">${icon('search', 'ico-s')}<input id="q" type="search" placeholder="Search items" value="${esc(ui.search)}" autocomplete="off" aria-label="Search items"></label>
-      <div id="cats">${catsHtml()}</div>
+      <div class="stickybar">
+        <label class="search">${icon('search', 'ico-s')}<input id="q" type="search" placeholder="Search items" value="${esc(ui.search)}" autocomplete="off" aria-label="Search items"></label>
+        <div id="cats">${catsHtml()}</div>
+      </div>
       <div id="list">${listHtml()}</div>
       <div style="display:flex;justify-content:center;gap:8px;margin-top:28px">
         <button class="btn text small" data-action="refresh">Refresh</button>
@@ -300,9 +310,9 @@
       case 'open': openSheet({ type: 'item', id: el.dataset.id }); break;
       case 'cat':
         ui.grp = el.dataset.v; ui.sec = ''; LS.set('ms-grp', ui.grp);
-        $('#cats').innerHTML = catsHtml(); $('#list').innerHTML = listHtml();
+        $('#cats').innerHTML = catsHtml(); $('#list').innerHTML = listHtml(); toTop();
         break;
-      case 'sec': ui.sec = el.dataset.v; $('#cats').innerHTML = catsHtml(); $('#list').innerHTML = listHtml(); break;
+      case 'sec': ui.sec = el.dataset.v; $('#cats').innerHTML = catsHtml(); $('#list').innerHTML = listHtml(); toTop(); break;
       case 'back':
         if (s && s.type === 'edit') openSheet({ type: 'item', id: s.id });
         else if (s && s.type === 'countall') finishCountAll();

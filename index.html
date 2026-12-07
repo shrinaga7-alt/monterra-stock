@@ -58,7 +58,8 @@
   .cell .q .n { font-weight: 600; }
   .cell .q .n.none { color: var(--faint); font-weight: 500; }
   .cell.low { box-shadow: inset 4px 0 0 var(--ink); }
-  .search { display: flex; align-items: center; gap: 8px; background: var(--fill); border-radius: 12px; padding: 0 12px; min-height: 44px; color: var(--muted); position: sticky; top: calc(var(--top) + 6px); z-index: 2; }
+  .search { display: flex; align-items: center; gap: 8px; background: var(--fill); border-radius: 12px; padding: 0 12px; min-height: 44px; color: var(--muted); }
+  .stickybar { position: sticky; top: 0; z-index: 5; background: rgba(255,255,255,.96); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); margin: 0 -16px; padding: calc(var(--top) + 8px) 16px 10px; border-bottom: 1px solid var(--line); }
   .search input { flex: 1; border: 0; background: transparent; font-size: 16px; outline: none; color: var(--ink); min-height: 42px; min-width: 0; }
   .chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px 0; margin: 0 -16px; padding: 2px 16px; }
   .chips::-webkit-scrollbar { display: none; }
