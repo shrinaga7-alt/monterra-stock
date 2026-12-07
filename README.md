@@ -27,4 +27,4 @@ Both outputs are gitignored (this repo is public).
 ## Tests
 - `node --test tests/logic.test.js`
 - `cd tools/sqltest && npm i && node run.mjs` (schema on in-memory Postgres)
-- `node tests/e2e.js <screenshot dir>` with the demo server running
+- `node tests/e2e.js <screenshot dir>` with the local server running (always runs in demo mode)

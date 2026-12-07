@@ -8,6 +8,8 @@ const URL = 'http://localhost:8766/';
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ ...devices['iPhone 13'], serviceWorkers: 'block' });
   await ctx.addInitScript(() => { window.confirm = () => true; window.open = (u) => { window.__opened = u; }; });
+  // always demo mode: never touch the real stock
+  await ctx.route('**/config.js', (r) => r.fulfill({ contentType: 'text/javascript', body: 'window.STOCK_CONFIG = { url: "", key: "" };' }));
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
   const errors = [];
