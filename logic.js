@@ -82,24 +82,39 @@
     return Math.max(step, Math.ceil(need / step - 1e-9) * step);
   }
 
-  // Low items that are not ordered yet, grouped by supplier (A–Z, "Other" last); plus those waiting for delivery.
+  // On the shopping list: low items unless someone unticked them ('skip'), plus anything added by hand ('add').
+  // Urgent ('urgent'): marked by someone, or none left at all. Urgent items are always on the list.
+  const onList = (i) => !i.ordered_at && (i.list === 'add' || i.list === 'urgent' || (isLow(i) && i.list !== 'skip'));
+  const candidate = (i) => !i.ordered_at && (i.list === 'add' || i.list === 'urgent' || isLow(i));
+  const isUrgent = (i) => onList(i) && (i.list === 'urgent' || i.qty === 0);
+
+  // Shopping list grouped by supplier, unticked items kept with on: false; plus those waiting for delivery.
+  // Urgent items first in each supplier, and suppliers with urgent items first; then A–Z with "Other" last.
   function orderList(list) {
-    const low = lowItems(list), by = new Map();
-    for (const i of low.filter((x) => !x.ordered_at)) {
+    const by = new Map();
+    for (const i of ordered(list).filter(candidate)) {
       const s = (i.supplier || '').trim() || 'Other';
       if (!by.has(s)) by.set(s, []);
-      by.get(s).push({ item: i, qty: orderQty(i) });
+      by.get(s).push({ item: i, qty: orderQty(i), on: onList(i), urgent: isUrgent(i) });
     }
-    const suppliers = [...by].map(([supplier, items]) => ({ supplier, items }))
-      .sort((a, b) => (a.supplier === 'Other') - (b.supplier === 'Other') || a.supplier.localeCompare(b.supplier));
+    const hasUrgent = (s) => s.items.some((x) => x.urgent);
+    const suppliers = [...by].map(([supplier, items]) => ({ supplier, items: items.sort((a, b) => b.urgent - a.urgent) }))
+      .sort((a, b) => hasUrgent(b) - hasUrgent(a) || (a.supplier === 'Other') - (b.supplier === 'Other') || a.supplier.localeCompare(b.supplier));
     return { suppliers, ordered: ordered(list).filter((i) => i.ordered_at) };
   }
 
   function orderText(s, date) {
     const d = date || new Date();
     return [`Monterra order – ${d.getDate()} ${MONTHS[d.getMonth()]}`, `*${s.supplier}*`,
-      ...s.items.map(({ item: i, qty }) => `• ${i.name}${i.brand ? ` (${i.brand})` : ''} — ${amount(i, qty)}${i.pack ? ` (${i.pack})` : ''}`)].join('\n');
+      ...s.items.filter((x) => x.on !== false).map(({ item: i, qty, urgent }) =>
+        `• ${i.name}${i.brand ? ` (${i.brand})` : ''} — ${amount(i, qty)}${i.pack ? ` (${i.pack})` : ''}${urgent ? ' — *URGENT*' : ''}`)].join('\n');
   }
+
+  const orderCount = (list) => live(list).filter(onList).length;
+  const urgentCount = (list) => live(list).filter(isUrgent).length;
+
+  // Delivery time, in days, as people say it.
+  const leadLabel = (n) => (n == null ? '' : n === 0 ? 'Same day' : n === 1 ? 'Next day' : n % 7 === 0 ? `${n / 7} week${n === 7 ? '' : 's'}` : `${n} days`);
 
   // ---------- use-by dates ----------
   const dayStart = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
@@ -121,7 +136,7 @@
 
   const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-  const api = { UNITS, GROUPS, fmtQty, isLow, lowItems, shoppingText, groups, sections, applyOutbox, parseQty, slug, amount, ordered, orderQty, orderList, orderText, useFirst, expiryLabel, daysLeft, stocktakeDue };
+  const api = { UNITS, GROUPS, fmtQty, isLow, lowItems, shoppingText, groups, sections, applyOutbox, parseQty, slug, amount, ordered, orderQty, orderList, orderText, onList, orderCount, isUrgent, urgentCount, leadLabel, useFirst, expiryLabel, daysLeft, stocktakeDue };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SL = api;
 })(this);

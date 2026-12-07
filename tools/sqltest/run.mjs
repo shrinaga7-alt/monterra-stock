@@ -30,7 +30,7 @@ await assert.rejects(db.query("insert into public.items (id, name) values ('x', 
 
 assert.deepEqual(await list('0000'), { error: 'pin' });
 const all = await list('4321');
-const seeded = existsSync(new URL('seed.sql', root)) ? 117 : 0;
+const seeded = existsSync(new URL('seed.sql', root)) ? 119 : 0;
 assert.equal(all.items.length, seeded, 'seed loaded once');
 console.log('pin + closed tables ok,', all.items.length, 'items');
 
@@ -73,7 +73,12 @@ assert.equal((await milk()).ordered_at, null, 'order can be cancelled');
 await call('select public.stock_save($1, $2) r', '4321', { ...(await milk()), supplier: 'Arokya agent', par: '14', step: '2', expires: '' });
 m = await milk();
 assert.deepEqual([m.supplier, Number(m.par), Number(m.step), m.expires, Number(m.qty)], ['Arokya agent', 14, 2, null, 9], 'edit saves supplier/full/step, keeps count');
-console.log('orders / deliveries / names / use-by ok');
+await call('select public.stock_mark($1, $2, $3) r', '4321', 'salt', 'add');
+assert.equal((await list('4321')).items.find((i) => i.id === 'salt').list, 'add');
+assert.deepEqual(await call('select public.stock_mark($1, $2, $3) r', '4321', 'salt', 'nonsense'), { error: 'bad' });
+await call('select public.stock_order($1, $2, $3) r', '4321', [{ id: 'salt', qty: 1 }], 'Shri');
+assert.equal((await list('4321')).items.find((i) => i.id === 'salt').list, null, 'ordering clears the tick');
+console.log('orders / deliveries / names / use-by / ticks ok');
 
 // wrong-PIN lockout
 for (let k = 0; k < 19; k++) await list('1111');

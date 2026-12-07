@@ -65,6 +65,13 @@
   .chips::-webkit-scrollbar { display: none; }
   .chip { flex: none; min-height: 36px; padding: 0 14px; border-radius: 999px; background: #fff; border: 1px solid var(--line-strong); font-size: 14px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
   .chip.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .oline { gap: 10px; padding-left: 10px; }
+  .oline.off .main, .oline.off .q { opacity: .4; }
+  .tickbox { width: 32px; height: 32px; border-radius: 9px; border: 1.5px solid var(--line-strong); flex: none; display: grid; place-items: center; font-weight: 700; color: #fff; }
+  .tickbox.on { background: var(--ink); border-color: var(--ink); }
+  .urg { margin-top: 4px; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--muted); }
+  .urg.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .btn.urgent-on { background: var(--ink); color: #fff; }
   .field { padding: 10px 16px 12px; position: relative; background: #fff; }
   .field + .field::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; border-top: 1px solid var(--line); }
   .field label { display: block; font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 2px; }

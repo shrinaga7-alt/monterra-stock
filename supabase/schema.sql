@@ -30,6 +30,8 @@ alter table public.items add column if not exists counted_by text not null defau
 alter table public.items add column if not exists ordered_at timestamptz;
 alter table public.items add column if not exists ordered_qty numeric;
 alter table public.items add column if not exists ordered_by text not null default '';
+alter table public.items add column if not exists lead numeric check (lead >= 0);         -- delivery takes this many days
+alter table public.items add column if not exists list text check (list in ('add', 'skip', 'urgent'));  -- shopping list: added by hand / unticked / urgent
 
 create table if not exists public.app_pin (id int primary key default 1 check (id = 1), pin_hash text not null);
 create table if not exists public.pin_fails (at timestamptz not null default now());
@@ -88,7 +90,7 @@ language plpgsql security definer set search_path = public, extensions as $$
 declare e text := pin_error(pin);
 begin
   if e is not null then return jsonb_build_object('error', e); end if;
-  update items i set ordered_at = now(), ordered_qty = (o->>'qty')::numeric, ordered_by = left(coalesce(by, ''), 40), updated_at = now()
+  update items i set ordered_at = now(), ordered_qty = (o->>'qty')::numeric, ordered_by = left(coalesce(by, ''), 40), list = null, updated_at = now()
     from jsonb_array_elements(coalesce(orders, '[]'::jsonb)) o where i.id = o->>'id' and not i.deleted;
   return jsonb_build_object('ok', true);
 end $$;
@@ -102,6 +104,17 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
+-- Tick / untick on the shopping list: mark = 'add', 'skip', 'urgent' or '' (back to automatic).
+create or replace function public.stock_mark(pin text, item_id text, mark text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare e text := pin_error(pin);
+begin
+  if e is not null then return jsonb_build_object('error', e); end if;
+  if coalesce(mark, '') not in ('', 'add', 'skip', 'urgent') then return jsonb_build_object('error', 'bad'); end if;
+  update items set list = nullif(mark, ''), updated_at = now() where id = item_id and not deleted;
+  return jsonb_build_object('ok', true);
+end $$;
+
 -- A delivery arrived: add it to what is on the shelf (not a recount).
 create or replace function public.stock_receive(pin text, item_id text, amount numeric, by text default '', use_by date default null) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
@@ -110,7 +123,7 @@ begin
   if e is not null then return jsonb_build_object('error', e); end if;
   if amount is null or amount <= 0 or amount > 1000000 then return jsonb_build_object('error', 'bad'); end if;
   update items set qty = coalesce(qty, 0) + amount, counted_at = now(), counted_by = left(coalesce(by, ''), 40),
-      ordered_at = null, ordered_qty = null, ordered_by = '', expires = coalesce(use_by, expires), updated_at = now()
+      ordered_at = null, ordered_qty = null, ordered_by = '', list = null, expires = coalesce(use_by, expires), updated_at = now()
     where id = item_id and not deleted;
   return jsonb_build_object('ok', true);
 end $$;
@@ -124,18 +137,18 @@ begin
   if coalesce(trim(item->>'name'), '') = '' or length(item->>'id') not between 1 and 80 then
     return jsonb_build_object('error', 'bad');
   end if;
-  insert into items (id, name, grp, sec, brand, unit, pack, low, note, supplier, par, step, expires, sort, qty, counted_at)
+  insert into items (id, name, grp, sec, brand, unit, pack, low, note, supplier, par, step, expires, lead, sort, qty, counted_at)
   values (item->>'id', left(trim(item->>'name'), 120), left(coalesce(item->>'grp', 'Ingredients'), 40),
           left(coalesce(item->>'sec', ''), 60), left(coalesce(item->>'brand', ''), 80), left(coalesce(item->>'unit', 'pack'), 20),
           left(coalesce(item->>'pack', ''), 40), nullif(item->>'low', '')::numeric, left(coalesce(item->>'note', ''), 200),
           left(coalesce(item->>'supplier', ''), 60), nullif(item->>'par', '')::numeric, nullif(item->>'step', '')::numeric,
-          nullif(item->>'expires', '')::date,
+          nullif(item->>'expires', '')::date, nullif(item->>'lead', '')::numeric,
           coalesce((select max(sort) + 1 from items), 1),
           nullif(item->>'qty', '')::numeric, case when nullif(item->>'qty', '') is null then null else now() end)
   on conflict (id) do update set
     name = excluded.name, grp = excluded.grp, sec = excluded.sec, brand = excluded.brand, unit = excluded.unit,
     pack = excluded.pack, low = excluded.low, note = excluded.note, supplier = excluded.supplier, par = excluded.par,
-    step = excluded.step, expires = excluded.expires, deleted = false, updated_at = now();
+    step = excluded.step, expires = excluded.expires, lead = excluded.lead, deleted = false, updated_at = now();
   return jsonb_build_object('ok', true);
 end $$;
 
@@ -151,9 +164,9 @@ end $$;
 
 revoke all on function public.stock_list(text), public.stock_count(text, text, numeric, timestamptz, text),
   public.stock_save(text, jsonb), public.stock_delete(text, text), public.stock_order(text, jsonb, text),
-  public.stock_unorder(text, text), public.stock_receive(text, text, numeric, text, date) from public;
+  public.stock_unorder(text, text), public.stock_receive(text, text, numeric, text, date), public.stock_mark(text, text, text) from public;
 grant execute on function public.stock_list(text), public.stock_count(text, text, numeric, timestamptz, text),
   public.stock_save(text, jsonb), public.stock_delete(text, text), public.stock_order(text, jsonb, text),
-  public.stock_unorder(text, text), public.stock_receive(text, text, numeric, text, date) to anon;
+  public.stock_unorder(text, text), public.stock_receive(text, text, numeric, text, date), public.stock_mark(text, text, text) to anon;
 -- let the API see the new functions straight away
 notify pgrst, 'reload schema';

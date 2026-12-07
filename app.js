@@ -108,7 +108,7 @@
   function renderMain() {
     if (!pin || !name) return;
     const q = document.activeElement && document.activeElement.id === 'q' ? document.activeElement.selectionStart : null;
-    const o = SL.orderList(view()), todo = o.suppliers.reduce((n, x) => n + x.items.length, 0) + SL.useFirst(view()).length;
+    const todo = SL.orderCount(view()) + SL.useFirst(view()).length;
     $('#app').innerHTML = `<div class="wrap">${ui.tab === 'order' ? orderHtml() : stockHtml()}</div>
       <nav class="tabs">
         <button data-action="tab" data-tab="stock" class="${ui.tab === 'stock' ? 'on' : ''}">${icon('box')}Stock</button>
@@ -198,19 +198,33 @@
     const row = (i, right, sub) => `<div class="cell">
       <button class="main" data-action="open" data-id="${esc(i.id)}" style="text-align:left"><div class="t1">${esc(i.name)}</div><div class="t2">${esc(sub)}</div></button>
       ${right}</div>`;
-    let html = `<div class="eyebrow">Monterra</div><div class="title">Order</div>${banners()}`;
+    const urgent = SL.urgentCount(v);
+    let html = `<div class="eyebrow">Monterra</div>
+      <div class="head"><div class="title">Order</div><button class="pill" data-action="pick" style="margin-bottom:16px">${icon('plus', 'ico-s')} Add an item</button></div>
+      ${banners()}
+      ${urgent ? `<div class="banner" style="margin-bottom:12px;background:#000;color:#fff"><b>${urgent} urgent item${urgent === 1 ? '' : 's'}</b>&nbsp;· shown first below</div>` : ''}
+      ${o.suppliers.length ? '<p class="muted small" style="margin:0 4px 4px">Untick anything you do not want on the order. Tap Urgent for what is needed first.</p>' : ''}`;
     if (use.length) {
       html += `<div class="sec-h">Use first</div><div class="group">${use.map((i) => row(i, `<span class="tag">${esc(SL.expiryLabel(i.expires))}</span>`,
         i.qty == null ? 'Not counted' : `${SL.amount(i, i.qty)} on the shelf`)).join('')}</div>`;
     }
     if (o.suppliers.length) {
       for (const sp of o.suppliers) {
-        html += `<div class="grp-h"><h2>${esc(sp.supplier)}</h2><span class="muted small">${sp.items.length} item${sp.items.length === 1 ? '' : 's'}</span></div>
-          <div class="group">${sp.items.map(({ item: i, qty }) => row(i, `<div class="q"><div class="n">${esc(SL.amount(i, qty))}</div></div>`,
-            `${SL.amount(i, i.qty)} left · low at ${SL.amount(i, i.low)}`)).join('')}</div>
+        const on = sp.items.filter((x) => x.on).length;
+        const leads = [...new Set(sp.items.map((x) => x.item.lead).filter((x) => x != null))];
+        html += `<div class="grp-h"><div><h2>${esc(sp.supplier)}</h2>${leads.length === 1 ? `<div class="muted small">Delivery: ${esc(SL.leadLabel(leads[0]).toLowerCase())}</div>` : ''}</div><span class="muted small">${on} of ${sp.items.length} ticked</span></div>
+          <div class="group">${sp.items.map(({ item: i, qty, on: ticked, urgent: u }) => `<div class="cell oline${ticked ? '' : ' off'}">
+            <button class="tickbox${ticked ? ' on' : ''}" data-action="tick" data-id="${esc(i.id)}" role="checkbox" aria-checked="${ticked}" aria-label="On the order: ${esc(i.name)}">${ticked ? '✓' : ''}</button>
+            <button class="main" data-action="open" data-id="${esc(i.id)}" style="text-align:left"><div class="t1">${esc(i.name)}</div>
+              <div class="t2">${esc(i.qty == null ? 'Not counted' : `${SL.amount(i, i.qty)} left`)}${i.low != null ? ` · low at ${esc(SL.amount(i, i.low))}` : ''}</div>
+              ${i.lead >= 2 ? `<div class="t2"><b>Takes ${esc(SL.leadLabel(i.lead).toLowerCase())}</b>, order now</div>` : ''}</button>
+            <div class="q"><div class="n">${esc(SL.amount(i, qty))}</div>
+              ${ticked ? (i.qty === 0 && i.list !== 'urgent' ? '<span class="tag">Urgent · none left</span>'
+                : `<button class="urg${u ? ' on' : ''}" data-action="urgent" data-id="${esc(i.id)}" aria-pressed="${u}">Urgent</button>`) : ''}</div>
+          </div>`).join('')}</div>
           <div class="row2" style="margin-top:10px">
-            <button class="btn" data-action="send-supplier" data-v="${esc(sp.supplier)}">${icon('send')} WhatsApp</button>
-            <button class="btn secondary" data-action="mark-ordered" data-v="${esc(sp.supplier)}">Mark ordered</button>
+            <button class="btn" data-action="send-supplier" data-v="${esc(sp.supplier)}"${on ? '' : ' disabled'}>${icon('send')} WhatsApp</button>
+            <button class="btn secondary" data-action="mark-ordered" data-v="${esc(sp.supplier)}"${on ? '' : ' disabled'}>Mark ordered</button>
           </div>`;
       }
       html += `<button class="btn text small" data-action="copy" style="margin:14px auto 0;display:flex">${icon('copy', 'ico-s')} Copy every order</button>`;
@@ -256,13 +270,18 @@
         <p class="muted small">${i.qty == null ? 'Not counted yet.' : `Last count ${esc(SL.fmtQty(i))}${i.counted_by ? ` by ${esc(i.counted_by)}` : ''}${i.counted_at ? `, ${when(i.counted_at)}` : ''}${i.pending ? ' · waiting to send' : ''}.`}
           ${i.low == null ? 'No low level set.' : `Low at ${esc(SL.amount(i, i.low))}${i.par != null ? `, full at ${esc(SL.amount(i, i.par))}` : ''}.`} ${SL.isLow(i) ? '<span class="tag">Low</span>' : ''}</p>
         <div class="group" style="margin-top:16px">
-          <div class="cell"><div class="main"><div class="t2">Bought from</div><div class="t1">${esc(i.supplier || 'Not set')}</div></div></div>
+          <div class="cell"><div class="main"><div class="t2">Bought from</div><div class="t1">${esc(i.supplier || 'Not set')}</div></div>
+            ${i.lead != null ? `<div class="q"><div class="t2">Delivery</div><div class="n">${esc(SL.leadLabel(i.lead))}</div></div>` : ''}</div>
           ${i.expires ? `<div class="cell"><div class="main"><div class="t2">Use by</div><div class="t1">${esc(SL.expiryLabel(i.expires))}</div></div></div>` : ''}
           ${i.ordered_at ? `<div class="cell"><div class="main"><div class="t2">Ordered${i.ordered_by ? ` by ${esc(i.ordered_by)}` : ''}, ${when(i.ordered_at)}</div>
               <div class="t1">${i.ordered_qty != null ? esc(SL.amount(i, i.ordered_qty)) : 'On order'}</div></div>
             <button class="pill" data-action="receive" data-id="${esc(i.id)}">${icon('truck', 'ico-s')} Received</button></div>
             <button class="btn text small" data-action="unorder" style="margin:4px auto 0;display:flex">Cancel order</button>` : ''}
         </div>
+        ${i.ordered_at ? '' : `<div class="row2" style="margin-top:14px">
+          ${SL.onList(i) ? `<button class="btn secondary" data-action="list-off">Take off shopping list</button>` : `<button class="btn secondary" data-action="list-on">${icon('cart', 'ico-s')} Add to shopping list</button>`}
+          <button class="btn secondary${SL.isUrgent(i) ? ' urgent-on' : ''}" data-action="list-urgent">${SL.isUrgent(i) && i.list === 'urgent' ? 'Not urgent' : 'Urgent'}</button>
+        </div>`}
       </div>
       <div class="actions"><div class="wrap"><button class="btn" data-action="save-count">Save count</button></div></div>`;
     } else if (s.type === 'edit' || s.type === 'add') {
@@ -286,6 +305,7 @@
           <div class="field"><label for="f-low">Running low at (optional)</label><input id="f-low" data-f="low" value="${i.low == null ? '' : esc(i.low)}" inputmode="decimal" placeholder="e.g. 2" autocomplete="off"></div>
           <div class="field"><label for="f-par">Full at: order back up to (optional)</label><input id="f-par" data-f="par" value="${i.par == null ? '' : esc(i.par)}" inputmode="decimal" placeholder="e.g. 6" autocomplete="off"></div>
           <div class="field"><label for="f-step">Order in lots of (optional)</label><input id="f-step" data-f="step" value="${i.step == null ? '' : esc(i.step)}" inputmode="decimal" placeholder="e.g. 100 for a box of 100" autocomplete="off"></div>
+          <div class="field"><label for="f-lead">Delivery takes, in days (0 = same day)</label><input id="f-lead" data-f="lead" value="${i.lead == null ? '' : esc(i.lead)}" inputmode="numeric" placeholder="e.g. 2" autocomplete="off"></div>
           <div class="field"><label for="f-expires">Use by (optional)</label><input id="f-expires" data-f="expires" type="date" value="${esc(i.expires || '')}"></div>
           ${s.type === 'add' ? `<div class="field"><label for="f-qty">How many now (optional)</label><input id="f-qty" data-f="qty" value="${esc(i.qty == null ? '' : i.qty)}" inputmode="decimal" autocomplete="off"></div>` : ''}
           <div class="field"><label for="f-note">Note (optional)</label><input id="f-note" data-f="note" value="${esc(i.note)}" placeholder="e.g. Foodcom · order 2 days ahead" autocomplete="off" maxlength="200"></div>
@@ -293,6 +313,13 @@
         ${s.type === 'edit' ? '<button class="btn danger" data-action="delete" style="margin-top:18px">Delete item</button>' : ''}
       </div>
       <div class="actions"><div class="wrap"><button class="btn" data-action="save-item">${s.type === 'add' ? 'Add item' : 'Save'}</button></div></div>`;
+    } else if (s.type === 'pick') {
+      const q = (s.q || '').trim().toLowerCase();
+      const pickable = SL.ordered(view()).filter((i) => !SL.onList(i) && !i.ordered_at && (!q || [i.name, i.brand, i.supplier].some((x) => (x || '').toLowerCase().includes(q))));
+      html = navbar('Add to shopping list') + `<div class="wrap" style="padding-top:12px">
+        <label class="search">${icon('search', 'ico-s')}<input id="pick-q" type="search" placeholder="Search items" value="${esc(s.q || '')}" autocomplete="off" aria-label="Search items"></label>
+        <div id="pick-list" style="margin-top:12px">${pickHtml(pickable)}</div>
+      </div>`;
     } else if (s.type === 'receive') {
       const i = find(s.id);
       if (!i) return closeSheet();
@@ -318,6 +345,22 @@
       <div class="actions"><div class="wrap"><button class="btn secondary" data-action="skip" style="flex:0 0 34%">Skip</button><button class="btn" data-action="save-next">Save &amp; next</button></div></div>`;
     }
     $('#sheet').innerHTML = `<div class="sheet${anim ? ' anim' : ''}" role="dialog" aria-modal="true">${html}</div>`;
+  }
+
+  function pickHtml(list) {
+    if (!list.length) return '<div class="empty">Nothing else to add.</div>';
+    return `<div class="group">${list.slice(0, 60).map((i) => `<button class="cell" data-action="pick-add" data-id="${esc(i.id)}">
+      <div class="main"><div class="t1">${esc(i.name)}</div><div class="t2">${esc([i.supplier, i.qty == null ? 'not counted' : `${SL.amount(i, i.qty)} left`].filter(Boolean).join(' · '))}</div></div>
+      <span class="pill light">${icon('plus', 'ico-s')} Add</span></button>`).join('')}</div>
+      ${list.length > 60 ? '<p class="muted small" style="margin-top:10px">Search to find more.</p>' : ''}`;
+  }
+
+  async function mark(id, value) {
+    const r = await API.mark(pin, id, value);
+    if (r.error) { toast('No internet. Try again when connected.'); return false; }
+    await refresh();
+    if (ui.sheet && ui.sheet.type === 'item') renderSheet();
+    return true;
   }
 
   function finishCountAll() {
@@ -348,7 +391,7 @@
   async function saveItem() {
     const s = ui.sheet, f = readForm();
     if (!f.name) { toast('Give the item a name'); return; }
-    const LABEL = { low: 'Running low at', qty: 'How many now', par: 'Full at', step: 'Order in lots of' };
+    const LABEL = { low: 'Running low at', qty: 'How many now', par: 'Full at', step: 'Order in lots of', lead: 'Delivery takes' };
     for (const k of Object.keys(LABEL)) {
       if (f[k] === undefined || f[k] === '') { f[k] = null; continue; }
       f[k] = SL.parseQty(f[k]);
@@ -422,9 +465,11 @@
       case 'mark-ordered': {
         const sp = SL.orderList(view()).suppliers.find((x) => x.supplier === el.dataset.v);
         if (!sp) break;
-        const r = await API.order(pin, sp.items.map((x) => ({ id: x.item.id, qty: x.qty })), name);
+        const on = sp.items.filter((x) => x.on);
+        if (!on.length) break;
+        const r = await API.order(pin, on.map((x) => ({ id: x.item.id, qty: x.qty })), name);
         if (r.error) { toast('No internet. Not marked, try again when connected.'); break; }
-        await refresh(); toast(`${sp.supplier}: ${sp.items.length} item${sp.items.length === 1 ? '' : 's'} marked as ordered`);
+        await refresh(); toast(`${sp.supplier}: ${on.length} item${on.length === 1 ? '' : 's'} marked as ordered`);
         break;
       }
       case 'unorder': {
@@ -434,6 +479,22 @@
         break;
       }
       case 'receive': openSheet({ type: 'receive', id: el.dataset.id }); break;
+      case 'tick': {
+        const i = find(el.dataset.id);
+        // unticking a low item keeps it visible (skip); an item added by hand just comes off
+        await mark(i.id, SL.onList(i) ? (SL.isLow(i) ? 'skip' : '') : '');
+        break;
+      }
+      case 'urgent': { const i = find(el.dataset.id); await mark(i.id, i.list === 'urgent' ? '' : 'urgent'); break; }
+      case 'list-on': { const i = find(s.id); if (await mark(i.id, SL.isLow(i) ? '' : 'add')) toast('Added to the shopping list'); break; }
+      case 'list-off': { const i = find(s.id); if (await mark(i.id, SL.isLow(i) ? 'skip' : '')) toast('Taken off the shopping list'); break; }
+      case 'list-urgent': { const i = find(s.id); if (await mark(i.id, i.list === 'urgent' ? '' : 'urgent')) toast(i.list === 'urgent' ? 'No longer urgent' : 'Marked urgent'); break; }
+      case 'pick': openSheet({ type: 'pick', q: '' }); break;
+      case 'pick-add': {
+        const i = find(el.dataset.id);
+        if (await mark(i.id, SL.isLow(i) ? '' : 'add')) { toast(`Added ${i.name}`); renderSheet(); }
+        break;
+      }
       case 'save-receive': {
         const v = readCount(); if (v == null) return;
         if (!(v > 0)) { toast('Type how many arrived'); return; }
@@ -478,6 +539,11 @@
     }
   });
   document.addEventListener('input', (e) => {
+    if (e.target.id === 'pick-q' && ui.sheet) {
+      ui.sheet.q = e.target.value;
+      const q = ui.sheet.q.trim().toLowerCase();
+      $('#pick-list').innerHTML = pickHtml(SL.ordered(view()).filter((i) => !SL.onList(i) && !i.ordered_at && (!q || [i.name, i.brand, i.supplier].some((x) => (x || '').toLowerCase().includes(q)))));
+    }
     if (e.target.id === 'q') { ui.search = e.target.value; $('#cats').innerHTML = catsHtml(); $('#list').innerHTML = listHtml(); }
     if (e.target.dataset.f === 'grp' && ui.sheet) { /* new group: section suggestions follow */
       const d = ui.sheet.type === 'add' ? ui.sheet.draft : null;

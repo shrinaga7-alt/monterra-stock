@@ -46,7 +46,7 @@ UNIT_WORDS = {'kg': 'kg', 'l': 'L', 'pack': 'pack', 'packs': 'pack', 'tub': 'tub
 # next delivery. Foodcom items keep their own "Reorder at" figure. Change any of these in the app.
 LOWS = {
     # flours & sugars
-    'All Purpose Flour': 20, 'Aashirvaad Atta (whole wheat)': 1, 'Bread Flour': 1, 'Almond Flour': 1, 'Rolled Oats': 1,
+    'All Purpose Flour': 20, 'Aashirvaad Atta (whole wheat)': 1, 'Bread Flour': 3, 'Almond Flour': 1, 'Rolled Oats': 1,
     'White Granulated': 1, 'Light Brown': 2, 'Dark Brown': 1, 'Honey': 1, 'Icing Sugar': 2, 'Corn Syrup': 1,
     # dairy & eggs (bought often, used daily)
     'Milk': 6, 'Whipping Cream': 4, 'Fresh Cream (cooking)': 2, 'Eggs (Brown)': 30, 'Butter (Premium)': 3,
@@ -57,7 +57,7 @@ LOWS = {
     'Vanilla Extract': 1, 'Vanilla Essence': 1, 'Cinnamon Powder': 1, 'Tea Powder (Assam)': 1,
     # used now and then: flag only when it runs out
     'Nutmeg Powder': 0, 'Matcha Powder': 0, 'Red Food Colour': 0, 'Sea Salt': 0, 'Gluten': 0, 'Turmeric': 0,
-    'Xanthan Gum': 0, 'Basil Leaves': 0, 'Potato': 0,
+    'Xanthan Gum': 0, 'Pectin': 1, 'Agar Agar': 1, 'Basil Leaves': 0, 'Potato': 0,
     'Baking Powder': 1, 'Baking Soda': 1, 'Salt': 1, 'Yeast (Instant Dry)': 1, 'Gelatin Sheets': 1,
     'Vegetable Oil (Sunflower)': 2, 'Vinegar': 1,
     # fruit & nuts
@@ -86,7 +86,30 @@ STEP = {'All Purpose Flour': 20, 'Eggs (Brown)': 30, '200 ml Clear PET Dome Dess
 
 
 SUPPLIER = {'Dark Chocolate (46.5%)': 'Hyperpure', 'Whipping Cream': 'Hyperpure',
+            'Gelatin Sheets': 'Amazon', 'Cocoa Powder (Dark)': 'Amazon', 'Pectin': 'Amazon', 'Agar Agar': 'Amazon',
             'Butter (Premium)': 'Foodcom', 'Milk Chocolate (35.6%)': 'Foodcom'}
+
+
+# Delivery time in days (owner, 7 Dec 2026). Anything not listed is decided by lead_for().
+LEAD = {'All Purpose Flour': 14, 'Bread Flour': 14, 'Milk': 1, 'Curd': 0}
+
+
+def lead_for(it):
+    if it['name'] in LEAD:
+        return LEAD[it['name']]
+    if it['supplier'] == 'Amazon':
+        return 4
+    if it['supplier'] in ('Foodcom', 'Hyperpure') or it['sec'] == 'Chocolate':
+        return 2
+    if it['grp'] == 'Packaging':
+        return 1
+    if it['sec'] == 'Fruits & produce':
+        return 0
+    if it['supplier'] == 'Dairy supplier':
+        return 1   # same run as the milk, next morning
+    if it['supplier'] == 'Blinkit':
+        return 0
+    return None
 
 
 def supplier_for(it):
@@ -184,6 +207,9 @@ for row in ws.iter_rows(min_row=4, values_only=True):
     add(dict(name=name, grp='Ingredients', sec=title_case(section).replace(' and ', ' & '), brand=clean(brand),
              unit=unit, pack=pk, low=None, note=''))
 
+for nm in ('Pectin', 'Agar Agar'):
+    add(dict(name=nm, grp='Ingredients', sec='Leaveners & setting agents', brand='', unit='pack', pack='', low=None, note=''))
+
 # ---- packaging + consumables (catalogue) ----
 cat = openpyxl.load_workbook(CATALOGUE, data_only=True)
 for sheet, grp in (('Packaging', 'Packaging'), ('Consumables & Utilities', 'Consumables')):
@@ -236,6 +262,7 @@ for it in out:
     it['supplier'] = supplier_for(it)
     if it['supplier'] != 'Foodcom' and it['note'].startswith('Foodcom'):
         it['note'] = ''
+    it['lead'] = lead_for(it)
     it['par'] = PAR.get(it['name'], max(it['low'] * 2, it['low'] + 1) if it['low'] is not None else None)
     it['step'] = STEP.get(it['name'])
 (OUT / 'seed.json').write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding='utf-8')
@@ -250,12 +277,12 @@ def n(v):
 
 
 rows = ',\n'.join(f"  ({q(i['id'])}, {q(i['name'])}, {q(i['grp'])}, {q(i['sec'])}, {q(i['brand'])}, {q(i['unit'])}, "
-                  f"{q(i['pack'])}, {n(i['low'])}, {q(i['note'])}, {q(i['supplier'])}, {n(i['par'])}, {n(i['step'])}, {i['sort']})"
+                  f"{q(i['pack'])}, {n(i['low'])}, {q(i['note'])}, {q(i['supplier'])}, {n(i['par'])}, {n(i['step'])}, {n(i['lead'])}, {i['sort']})"
                   for i in out)
 (OUT / 'supabase').mkdir(exist_ok=True)
 (OUT / 'supabase/seed.sql').write_text(
     '-- Monterra stock: starting list. Paste into Supabase > SQL editor after schema.sql. Safe to run twice.\n'
-    'insert into public.items (id, name, grp, sec, brand, unit, pack, low, note, supplier, par, step, sort) values\n'
+    'insert into public.items (id, name, grp, sec, brand, unit, pack, low, note, supplier, par, step, lead, sort) values\n'
     + rows + '\non conflict (id) do nothing;\n', encoding='utf-8')
 
 sys.stdout.reconfigure(encoding='utf-8')

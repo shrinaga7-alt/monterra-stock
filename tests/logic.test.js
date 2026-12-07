@@ -109,7 +109,7 @@ test('orderList: low items not yet ordered, by supplier; ordered ones listed apa
   ];
   const o = L.orderList(list);
   assert.deepEqual(o.suppliers.map((s) => [s.supplier, s.items.map((x) => [x.item.id, x.qty])]),
-    [['Blinkit', [['b', 4]]], ['Foodcom', [['c', 3]]], ['TWF', [['f', 40]]], ['Other', [['n', 2]]]]);
+    [['Other', [['n', 2]]], ['Blinkit', [['b', 4]]], ['Foodcom', [['c', 3]]], ['TWF', [['f', 40]]]], 'none left = urgent, so Other comes first');
   assert.deepEqual(o.ordered.map((i) => i.id), ['m']);
 });
 
@@ -142,4 +142,48 @@ test('stocktakeDue: when fewer than half the items were counted in the last 7 da
   assert.equal(L.stocktakeDue([it({ counted_at: recent }), it({ counted_at: old })], now), false);
   assert.equal(L.stocktakeDue([it({ counted_at: recent }), it({ counted_at: old }), it({ counted_at: null })], now), true);
   assert.equal(L.stocktakeDue([], now), false);
+});
+
+test('shopping list: untick low items, add items that are not low', () => {
+  const list = [
+    it({ id: 'b', name: 'Butter', supplier: 'Foodcom', qty: 2, low: 3, par: 6 }),
+    it({ id: 's', name: 'Salt', supplier: 'Blinkit', qty: 5, low: 1, par: 2, list: 'add' }),
+    it({ id: 'k', name: 'Cocoa', supplier: 'Foodcom', qty: 0, low: 1, par: 2, list: 'skip' }),
+    it({ id: 'n', name: 'Never counted', supplier: 'Blinkit', qty: null, low: 1, par: 2, list: 'add' }),
+  ];
+  const o = L.orderList(list);
+  assert.deepEqual(o.suppliers.map((s) => [s.supplier, s.items.map((x) => [x.item.id, x.qty, x.on])]),
+    [['Blinkit', [['n', 2, true], ['s', 1, true]]], ['Foodcom', [['b', 4, true], ['k', 2, false]]]]);
+  assert.equal(L.orderCount(list), 3, 'only ticked items count');
+  const foodcom = o.suppliers[1];
+  assert.ok(!L.orderText(foodcom).includes('Cocoa'), 'unticked items are left out of the message');
+  assert.deepEqual(L.onList(list.find((i) => i.id === 'b')), true);
+  assert.deepEqual(L.onList(list.find((i) => i.id === 'k')), false);
+  assert.deepEqual(L.onList(list.find((i) => i.id === 's')), true);
+});
+
+test('urgent: out of stock or marked urgent goes first, in the list and the message', () => {
+  const list = [
+    it({ id: 'a', name: 'Almonds', supplier: 'Foodcom', qty: 1, low: 2, par: 4 }),
+    it({ id: 'b', name: 'Butter', supplier: 'Foodcom', qty: 2, low: 3, par: 6, list: 'urgent' }),
+    it({ id: 'c', name: 'Cocoa', supplier: 'Foodcom', qty: 0, low: 1, par: 2 }),
+    it({ id: 'd', name: 'Dates', supplier: 'Blinkit', qty: 1, low: 2, par: 4 }),
+    it({ id: 'e', name: 'Eggs', supplier: 'Blinkit', qty: 50, low: 30, par: 90, list: 'urgent' }),
+  ];
+  const o = L.orderList(list);
+  assert.deepEqual(o.suppliers.map((s) => [s.supplier, s.items.map((x) => [x.item.id, x.urgent])]),
+    [['Blinkit', [['e', true], ['d', false]]], ['Foodcom', [['b', true], ['c', true], ['a', false]]]]);
+  assert.equal(L.orderText(o.suppliers[1], new Date(2026, 11, 7)), [
+    'Monterra order – 7 Dec',
+    '*Foodcom*',
+    '• Butter (President) — 4 packs (500 g) — *URGENT*',
+    '• Cocoa (President) — 2 packs (500 g) — *URGENT*',
+    '• Almonds (President) — 3 packs (500 g)',
+  ].join('\n'));
+  assert.equal(L.urgentCount(list), 3);
+});
+
+test('leadLabel: delivery time in plain words', () => {
+  assert.deepEqual([0, 1, 2, 4, 7, 14, 10, null].map(L.leadLabel),
+    ['Same day', 'Next day', '2 days', '4 days', '1 week', '2 weeks', '10 days', '']);
 });

@@ -20,6 +20,7 @@
       count: (pin, id, qty, at, by) => rpc('stock_count', { pin, item_id: id, amount: qty, at, by: by || '' }),
       order: (pin, orders, by) => rpc('stock_order', { pin, orders, by: by || '' }),
       unorder: (pin, id) => rpc('stock_unorder', { pin, item_id: id }),
+      mark: (pin, id, mark) => rpc('stock_mark', { pin, item_id: id, mark: mark || '' }),
       receive: (pin, id, qty, by, useBy) => rpc('stock_receive', { pin, item_id: id, amount: qty, by: by || '', use_by: useBy || null }),
       save: (pin, item) => rpc('stock_save', { pin, item }),
       remove: (pin, id) => rpc('stock_delete', { pin, item_id: id }),
@@ -62,15 +63,16 @@
         return { ok: true };
       }),
       order: wrap((orders, by) => {
-        for (const o of orders) { const i = db.find((x) => x.id === o.id && !x.deleted); if (i) Object.assign(i, { ordered_at: new Date().toISOString(), ordered_qty: o.qty, ordered_by: by || '' }); }
+        for (const o of orders) { const i = db.find((x) => x.id === o.id && !x.deleted); if (i) Object.assign(i, { ordered_at: new Date().toISOString(), ordered_qty: o.qty, ordered_by: by || '', list: null }); }
         return { ok: true };
       }),
+      mark: wrap((id, mark) => { const i = db.find((x) => x.id === id && !x.deleted); if (i) i.list = mark || null; return { ok: true }; }),
       unorder: wrap((id) => { const i = db.find((x) => x.id === id); if (i) Object.assign(i, { ordered_at: null, ordered_qty: null, ordered_by: '' }); return { ok: true }; }),
       receive: wrap((id, qty, by, useBy) => {
         if (!(qty > 0)) return { error: 'bad' };
         const i = db.find((x) => x.id === id && !x.deleted);
         if (i) Object.assign(i, { qty: (i.qty || 0) + qty, counted_at: new Date().toISOString(), counted_by: by || '',
-          ordered_at: null, ordered_qty: null, ordered_by: '', expires: useBy || i.expires || null });
+          ordered_at: null, ordered_qty: null, ordered_by: '', list: null, expires: useBy || i.expires || null });
         return { ok: true };
       }),
       save: wrap((item) => {
@@ -79,7 +81,8 @@
         const fields = { name: item.name.trim(), grp: item.grp, sec: item.sec || '', brand: item.brand || '', unit: item.unit,
           pack: item.pack || '', low: item.low === '' || item.low == null ? null : Number(item.low), note: item.note || '',
           supplier: item.supplier || '', par: item.par === '' || item.par == null ? null : Number(item.par),
-          step: item.step === '' || item.step == null ? null : Number(item.step), expires: item.expires || null, deleted: false };
+          step: item.step === '' || item.step == null ? null : Number(item.step), expires: item.expires || null,
+          lead: item.lead === '' || item.lead == null ? null : Number(item.lead), deleted: false };
         if (i) Object.assign(i, fields);
         else db.push(Object.assign({ id: item.id, sort: db.reduce((m, x) => Math.max(m, x.sort || 0), 0) + 1,
           qty: item.qty === '' || item.qty == null ? null : Number(item.qty), counted_at: item.qty === '' || item.qty == null ? null : new Date().toISOString() }, fields));
