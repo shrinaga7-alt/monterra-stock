@@ -132,7 +132,7 @@ def supplier_for(it):
     if it['name'] == 'Milk':
         return 'Dairy supplier'
     if it['sec'] == 'Frozen fruit':
-        return ''   # not known yet: set it in the app
+        return 'ABC Fruits'
     if it['brand'] == 'TWF':
         return 'TWF'
     if it['grp'] == 'Packaging':
